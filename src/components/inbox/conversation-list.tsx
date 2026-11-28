@@ -68,7 +68,18 @@ export function ConversationList({
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
   const {aliases}=useContactAliases();
-  const {user, accountId} = useAuth();
+  const {user, accountId, canManageMembers} = useAuth();
+  const [assigneeNames, setAssigneeNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!canManageMembers || !accountId) return;
+    let cancelled = false;
+    const load = async () => {
+      const {data, error} = await createClient().from('profiles').select('user_id,full_name').eq('account_id',accountId);
+      if (!cancelled && !error) setAssigneeNames(Object.fromEntries((data ?? []).map(p => [p.user_id, p.full_name?.trim() || 'Asesor'])));
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [canManageMembers, accountId, resyncToken]);
   const router = useRouter();
   const canSend = useCan("send-messages");
   const [newContactOpen, setNewContactOpen] = useState(false);
@@ -539,6 +550,7 @@ export function ConversationList({
                 key={conv.id}
                 conversation={conv}
                 salesStage={salesStages[conv.id]}
+                assigneeName={canManageMembers ? (conv.assigned_agent_id ? assigneeNames[conv.assigned_agent_id] || 'Asesor asignado' : 'Sin asignar') : undefined}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
                 onLongPress={setMenuConversation}
@@ -569,6 +581,7 @@ export function ConversationList({
 interface ConversationItemProps {
   conversation: Conversation;
   salesStage?: SalesStageLabel;
+  assigneeName?: string;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
   onLongPress: (conversation: Conversation) => void;
@@ -579,6 +592,7 @@ interface ConversationItemProps {
 function ConversationItem({
   conversation,
   salesStage,
+  assigneeName,
   isActive,
   onSelect,
   onLongPress,
@@ -673,13 +687,14 @@ function ConversationItem({
             />
           </div>
         </div>
-        <div className="mt-1 flex min-w-0 items-center">
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground" title={salesStage?.name ?? "Sin estado de venta"}>
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
             <span className="truncate">{salesStage?.name ?? "Sin estado de venta"}</span>
           </span>
+          {assigneeName && <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-foreground" title={assigneeName}><span className="truncate">{assigneeName}</span></span>}
         </div>
-        {!conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}
+        {!assigneeName && !conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}
       </div>
     </button>
   );
