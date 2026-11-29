@@ -502,7 +502,19 @@ async function executeHandoff(
 ): Promise<void> {
   const cfg = node.config as { assign_to?: string; note?: string; round_robin?: boolean };
   if (cfg.round_robin && run.conversation_id) {
-    const summary = interpolateVars(cfg.note ?? "Lead derivado al asesor", run.vars);
+    const labels: Record<string,string> = { nombre:"Nombre", localidad:"Localidad", tipo_vehiculo:"Vehículo", marca:"Marca", modelo:"Modelo", anios:"Años aproximados", cilindrada:"Cilindrada", tiene_capital:"Tiene capital", capital:"Capital disponible", cuota:"Cuota mensual", initial_message:"Consulta inicial", additional_details:"Información complementaria" };
+    const reason = node.node_key === "fallback" ? "Derivación por respuesta no reconocida" : node.node_key === "human_request" ? "Solicitud de atención humana" : "Consulta comercial recibida";
+    const summary = [reason, ...Object.entries(labels).filter(([key]) => run.vars[key] != null && String(run.vars[key]).trim()).map(([key,label]) => label + ": " + String(run.vars[key]))].join("\n");
+    // The regular intake sends its farewell in the preceding despedida node.
+    // Early handoffs bypass that node and need their own customer-facing notice.
+    if (node.node_key !== "handoff" && run.contact_id) {
+      try {
+        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:"¡Muchas gracias por la información! Un asesor comercial de Valle Automotores continuará con tu consulta para ofrecerte las alternativas según lo que estás buscando. En breve nos pondremos en contacto con vos."});
+        await logEvent(db,run.id,"message_sent",node.node_key,{reason:"handoff_notice"});
+      } catch (err) {
+        await logEvent(db,run.id,"error",node.node_key,{reason:"handoff_notice_failed",detail:err instanceof Error?err.message:String(err)});
+      }
+    }
     const { error } = await db.rpc("assign_next_sales_agent", { p_account_id: run.account_id, p_conversation_id: run.conversation_id, p_summary: summary });
     if (error) throw new Error(error.message);
     await endRun(db, run.id, "handed_off", "round_robin_assignment");
@@ -1142,11 +1154,19 @@ async function handleReplyForActiveRun(
     }
   }
 
+  if (!matched && message.kind === "text" && (flow.trigger_config as Record<string, unknown>).sales_intake === true && (currentNode.node_type === "send_buttons" || currentNode.node_type === "send_list")) {
+    const normalize = (v:string) => v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase().replace(/[.!?]+$/g,"");
+    const cfg = currentNode.config as unknown as SendButtonsNodeConfig & SendListNodeConfig;
+    const options = currentNode.node_type === "send_buttons" ? cfg.buttons ?? [] : (cfg.sections ?? []).flatMap(section => section.rows ?? []);
+    const option = options.find(o => normalize(o.title) === normalize(message.text) || normalize(o.reply_id) === normalize(message.text));
+    if (option) matched = option.next_node_key;
+  }
+
   if (matched) {
     // Optional catalog intake: retain the selected label for the advisor summary.
     // Only supported on explicitly configured interactive nodes.
     const captureKey = currentNode.config.save_var_key;
-    const picked = message.kind === "interactive_reply" ? message.reply_title : "";
+    const picked = message.kind === "interactive_reply" ? message.reply_title : message.kind === "text" ? message.text : "";
     const capture = typeof captureKey === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(captureKey) &&
       typeof picked === "string" && picked.trim() !== ""
       ? { vars: { ...run.vars, [captureKey]: picked.trim().slice(0, 120) } }
@@ -1196,6 +1216,12 @@ async function handleReplyForActiveRun(
     reprompt_count: newReprompts,
   });
   if (action.type === "reprompt") {
+    if ((flow.trigger_config as Record<string, unknown>).sales_intake === true && message.kind === "text" && message.text.trim()) {
+      const previous = String(run.vars.additional_details ?? "");
+      const newVars = {...run.vars, additional_details: [previous,message.text.trim()].filter(Boolean).join("\n").slice(0,2000)};
+      const {error} = await db.from("flow_runs").update({vars:newVars}).eq("id",run.id).eq("status","active").eq("current_node_key",currentNode.node_key);
+      if (!error) run.vars = newVars;
+    }
     // Re-send the same prompt. Same node, no current_node_key change.
     // The interactive helpers interpolate run.vars themselves, so a
     // reprompt renders the same text the original prompt did. A send
