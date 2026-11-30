@@ -5,6 +5,7 @@ import {
   useRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   KeyboardEvent,
 } from "react";
 import {
@@ -237,9 +238,19 @@ export function MessageComposer({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    // Max 4 lines (~96px)
-    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+    const fullHeight = el.scrollHeight + (el.offsetHeight - el.clientHeight);
+    const maxHeight = Math.max(88, Math.min(180, window.innerHeight * 0.28));
+    el.style.height = `${Math.min(Math.max(44, fullHeight), maxHeight)}px`;
+    el.style.overflowY = fullHeight > maxHeight ? "auto" : "hidden";
   }, []);
+
+  useLayoutEffect(() => { adjustHeight(); }, [text, noteMode, adjustHeight]);
+  useEffect(() => {
+    const resize = () => adjustHeight();
+    window.addEventListener("resize", resize);
+    window.visualViewport?.addEventListener("resize", resize);
+    return () => { window.removeEventListener("resize", resize); window.visualViewport?.removeEventListener("resize", resize); };
+  }, [adjustHeight]);
 
   const handleSend = useCallback(async () => {
     const trimmed = text.trim();
@@ -766,7 +777,7 @@ export function MessageComposer({
                 ? t("readOnlyPlaceholder")
                 : sessionExpired
                   ? t("sessionExpiredPlaceholder")
-                  : t("typeMessagePlaceholder")
+                  : "Escribí un mensaje…"
             }
             disabled={sessionExpired || readOnly}
             rows={1}
@@ -775,7 +786,7 @@ export function MessageComposer({
             // The placeholder text also surfaces the read-only state.
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
-              "order-1 min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-2",
+              "order-1 min-h-[44px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-normal text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-2",
               (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
             )}
           />
@@ -786,7 +797,7 @@ export function MessageComposer({
             gateReason={tGate("reasons.sendMessages")}
             disabled={!text.trim() || sessionExpired || sending}
             onClick={handleSend}
-            className="order-1 h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
+            className="order-1 h-10 w-10 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
           >
             <Send className="h-4 w-4" />
           </GatedButton>
