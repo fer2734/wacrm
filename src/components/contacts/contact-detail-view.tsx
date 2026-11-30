@@ -1,5 +1,6 @@
 'use client';
 
+const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
@@ -195,7 +196,7 @@ export function ContactDetailView({
 
   async function copyPhone() {
     if (!contact) return;
-    await navigator.clipboard.writeText(contactHandle(contact));
+    await navigator.clipboard.writeText(displayPhone(contactHandle(contact)));
     setCopiedPhone(true);
     setTimeout(() => setCopiedPhone(false), 2000);
   }
@@ -412,7 +413,7 @@ export function ContactDetailView({
                 </Avatar>
                 <div className="flex-1 min-w-0">
                   <SheetTitle className="text-popover-foreground truncate">
-                    {contact.name || t('unnamed')}
+                    {displayPhone(contact.name) || t('unnamed')}
                   </SheetTitle>
                   <SheetDescription className="text-muted-foreground text-xs mt-0.5">
                     {t('contactDetailsDesc')}
@@ -423,7 +424,7 @@ export function ContactDetailView({
                       className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
                     >
                       <Phone className="size-3" />
-                      {contactHandle(contact)}
+                      {displayPhone(contactHandle(contact))}
                       {copiedPhone ? (
                         <Check className="size-3 text-primary" />
                       ) : (
