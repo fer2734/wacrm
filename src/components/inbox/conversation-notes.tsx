@@ -20,15 +20,29 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
   const input = useRef<HTMLTextAreaElement>(null);
   const previousEditSignal = useRef(editSignal);
 
+  const refreshing = useRef(false);
+  const refreshPending = useRef(false);
   const refresh = useCallback(async () => {
-    const { data, error } = await createClient()
-      .from("contact_notes")
-      .select("id,contact_id,user_id,account_id,note_text,created_at")
-      .eq("contact_id", contactId)
-      .order("created_at", { ascending: false });
-    if (error) console.error("Error cargando notas:", error.message);
-    else setNotes((data ?? []) as ContactNote[]);
-    setLoading(false);
+    if (document.visibilityState !== "visible") return;
+    if (refreshing.current) { refreshPending.current = true; return; }
+    refreshing.current = true;
+    try {
+      do {
+        refreshPending.current = false;
+        const { data, error } = await createClient()
+          .from("contact_notes")
+          .select("id,contact_id,user_id,account_id,note_text,created_at")
+          .eq("contact_id", contactId)
+          .order("created_at", { ascending: false });
+        if (error) console.warn("Error sincronizando notas:", error.message);
+        else setNotes((data ?? []) as ContactNote[]);
+      } while (refreshPending.current && document.visibilityState === "visible");
+    } catch (error) {
+      console.warn("Error sincronizando notas:", error);
+    } finally {
+      refreshing.current = false;
+      setLoading(false);
+    }
   }, [contactId]);
 
   useEffect(() => {
@@ -36,6 +50,8 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
     const supabase = createClient();
     const onChanged = () => { void refresh(); };
     window.addEventListener("wacrm:contact-notes-changed", onChanged);
+    document.addEventListener("visibilitychange", onChanged);
+    window.addEventListener("online", onChanged);
     const subscription = supabase.channel("chat-notes-" + contactId)
       .on("postgres_changes", {
         event: "*", schema: "public", table: "contact_notes",
@@ -45,6 +61,8 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("wacrm:contact-notes-changed", onChanged);
+      document.removeEventListener("visibilitychange", onChanged);
+      window.removeEventListener("online", onChanged);
       void supabase.removeChannel(subscription);
     };
   }, [contactId, refresh]);
