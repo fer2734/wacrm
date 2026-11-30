@@ -200,8 +200,11 @@ export function MessageThread({
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
 
-  const { user, canManageMembers } = useAuth();
-  const {aliases}=useContactAliases();
+  const { user, accountId, canManageMembers } = useAuth();
+  const {aliases,save:saveAlias}=useContactAliases();
+  const [nameEditor,setNameEditor]=useState(false);
+  const [nameDraft,setNameDraft]=useState("");
+  const [nameSaving,setNameSaving]=useState(false);
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
   const [notesEditSignal, setNotesEditSignal] = useState(0);
@@ -1045,9 +1048,9 @@ export function MessageThread({
                 <span className="min-w-0 break-words [overflow-wrap:anywhere] line-clamp-2 sm:truncate">{displayName}</span>
                 <ChevronDown className={cn("size-4 shrink-0 text-primary transition-transform", summaryExpanded && "rotate-180")} />
               </button>
-              <button type="button" onClick={() => setNotesEditSignal(n => n + 1)}
-                aria-label="Agregar nota del cliente" title="Agregar nota"
-                className="hidden size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted sm:flex">
+              <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
+                aria-label="Editar nombre visible" title="Editar nombre visible"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
                 <Pencil className="size-3.5" />
               </button>
             </div>
@@ -1315,7 +1318,9 @@ export function MessageThread({
 
       {/* Messaging from CRM is disabled for this personal-number workflow. */}
       {USE_PERSONAL_WHATSAPP_ONLY ? <div className="z-20 flex shrink-0 items-center justify-center gap-2 border-t border-border bg-card px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] text-center sm:px-3 sm:py-2"><p className="hidden text-xs text-muted-foreground sm:block">Respondé desde tu WhatsApp y guardá las novedades en las notas.</p>{phoneNumber && <a href={`https://wa.me/${phoneNumber.replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="inline-flex min-h-10 w-full items-center justify-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground sm:w-auto sm:text-sm">Abrir en mi WhatsApp</a>}</div> : <MessageComposer
+        key={conversation.id}
         conversationId={conversation.id}
+        onAddNote={async text=>{if(!user||!accountId){toast.error("Sesión no disponible");return false;}try{const {error}=await createClient().from("contact_notes").insert({contact_id:contact.id,user_id:user.id,account_id:accountId,note_text:text});if(error)throw error;window.dispatchEvent(new Event("wacrm:contact-notes-changed"));toast.success("Nota guardada");return true;}catch{toast.error("No se pudo guardar la nota");return false;}}}
         sessionExpired={sessionInfo.expired}
         onSend={handleSend}
         onSendMedia={handleSendMedia}
@@ -1325,6 +1330,7 @@ export function MessageThread({
         onClearReply={() => setReplyTo(null)}
       />}
 
+      <Dialog open={nameEditor} onOpenChange={setNameEditor}><DialogContent className="max-w-sm"><DialogHeader><DialogTitle>Editar nombre del cliente</DialogTitle></DialogHeader><form className="grid gap-3" onSubmit={async e=>{e.preventDefault();if(nameSaving)return;setNameSaving(true);try{if(await saveAlias(contact.id,nameDraft)){setNameEditor(false);toast.success("Nombre guardado");}else toast.error("No se pudo guardar el nombre");}catch{toast.error("No se pudo guardar el nombre");}finally{setNameSaving(false);}}}><input aria-label="Nombre visible" value={nameDraft} onChange={e=>setNameDraft(e.target.value)} maxLength={180} className="rounded-md border border-input bg-background p-2 text-sm"/><p className="text-xs text-muted-foreground">Nombre personalizado para tu usuario del CRM. No cambia el perfil de WhatsApp.</p><button disabled={nameSaving} className="rounded-md bg-primary p-2 text-primary-foreground">Guardar nombre</button></form></DialogContent></Dialog>
       <TemplatePicker
         open={templateModalOpen}
         onOpenChange={setTemplateModalOpen}
