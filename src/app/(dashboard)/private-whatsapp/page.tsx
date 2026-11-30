@@ -1,4 +1,5 @@
 "use client";
+const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
@@ -177,10 +178,10 @@ export default function PrivateWhatsappPage() {
           return <button key={lead.id} type="button" onClick={() => void markRead(lead)}
             className={`w-full rounded-lg border p-3 text-left ${lead.read_at ? "border-border bg-background" : "border-primary/40 bg-primary/5"}`}>
             <div className="flex items-center justify-between gap-2">
-              <strong className="text-sm">{lead.name || lead.phone}</strong>
+              <strong className="text-sm">{displayPhone(lead.name || lead.phone)}</strong>
               {lead.read_at ? <CheckCircle2 className="size-4 text-muted-foreground" /> : <span className="size-2 rounded-full bg-primary"/>}
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">{lead.phone} · {lead.locality} · {new Date(lead.created_at).toLocaleString("es-AR")}</div>
+            <div className="mt-1 text-xs text-muted-foreground">{displayPhone(lead.phone)} · {lead.locality} · {new Date(lead.created_at).toLocaleString("es-AR")}</div>
             <p className="mt-2 text-sm">{[s.vehicle, s.brand, s.model, s.year, s.cc].filter(Boolean).join(" · ")}</p>
             <p className="mt-1 text-xs">Entrega: {s.capital === "SÍ" ? s.capitalAmount || "Sí" : "Sin capital"} · {s.operation || "A definir"} · Cuota: {s.quota || "No indicó"}</p>
           </button>;
