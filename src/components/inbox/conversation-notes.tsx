@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import type { ContactNote } from "@/types";
+import { NoteContent } from "./note-content";
 
 export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: string; editSignal?: number }) {
   const { user, accountId } = useAuth();
@@ -171,7 +172,7 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
           {(showAll ? notes : notes.slice(0, 1)).map(note => (
             <div key={note.id} className="flex items-start justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
               <div className="min-w-0">
-                <p className="max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-xs text-foreground">{note.note_text}</p>
+                <NoteContent value={note.note_text} />
                 <p className="mt-0.5 text-[10px] text-muted-foreground">
                   {note.created_at ? new Date(note.created_at).toLocaleString("es-AR") : ""}
                 </p>
