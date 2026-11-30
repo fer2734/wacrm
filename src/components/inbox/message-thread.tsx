@@ -209,6 +209,9 @@ export function MessageThread({
   const [agendaOpen, setAgendaOpen] = useState(false);
   useEffect(() => { setSummaryExpanded(false); setAgendaOpen(false); }, [conversation?.id]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const followLatestRef = useRef(true);
+  const scrollConversationRef = useRef<string | undefined>(undefined);
+  const fetchedConversationRef = useRef<string | undefined>(undefined);
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const [olderPages, setOlderPages] = useState<{
     conversationId: string;
@@ -372,7 +375,7 @@ export function MessageThread({
     let cancelled = false;
 
     (async () => {
-      setLoading(true);
+      if (fetchedConversationRef.current !== conversationId) setLoading(true);
 
       const { data, error } = await supabase
         .from("messages")
@@ -388,10 +391,10 @@ export function MessageThread({
         console.error("Failed to fetch messages:", error);
       } else {
         const newestPage = ((data ?? []) as Message[]).slice().reverse();
-        setOlderPages({
-          conversationId,
-          hasOlder: newestPage.length === MESSAGE_PAGE_SIZE,
-        });
+        if (fetchedConversationRef.current !== conversationId) {
+          setOlderPages({ conversationId, hasOlder: newestPage.length === MESSAGE_PAGE_SIZE });
+        }
+        fetchedConversationRef.current = conversationId;
         onMessagesLoadedRef.current(newestPage, conversationId);
       }
 
@@ -574,18 +577,24 @@ export function MessageThread({
       });
   }, [conversationId, hasUnread]);
 
-  // Auto-scroll to bottom on new messages
+  // Follow new messages only while the user is near the bottom.
+  // Keep history in place during realtime updates and background resyncs.
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !conversationId) return;
+    if (scrollConversationRef.current !== conversationId) {
+      scrollConversationRef.current = conversationId;
+      followLatestRef.current = true;
+      scrollAnchorRef.current = null;
+    }
     const anchor = scrollAnchorRef.current;
     scrollAnchorRef.current = null;
     if (anchor) {
       el.scrollTop = el.scrollHeight - anchor.scrollHeight + anchor.scrollTop;
       return;
     }
-    el.scrollTop = el.scrollHeight;
-  }, [messages]);
+    if (followLatestRef.current) el.scrollTop = el.scrollHeight;
+  }, [messages, conversationId, loading]);
 
   const handleSend = useCallback(
     async (text: string, replyToId?: string) => {
@@ -1201,8 +1210,8 @@ export function MessageThread({
       <ConversationNotes key={contact.id} contactId={contact.id} editSignal={notesEditSignal} />
 
       {/* Messages Area */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-4 sm:py-4">
-        {loading ? (
+      <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-4 sm:py-4">
+        {loading && messages.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
