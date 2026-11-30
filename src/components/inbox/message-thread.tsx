@@ -989,6 +989,7 @@ export function MessageThread({
 
   const displayName = aliases[contact.id] || contact.name || contactHandle(contact);
   const phoneNumber = contact.phone || "";
+  const localPhoneNumber = phoneNumber.replace(/^\+?549(?=\d{10}$)/, "");
   const messageGroups = groupMessagesByDate(messages);
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);
@@ -1043,8 +1044,8 @@ export function MessageThread({
             <div className="flex min-w-0 items-center gap-0.5 text-[11px] leading-tight text-muted-foreground sm:gap-1 sm:text-xs">
               <span className="min-w-0 truncate" title={contactHandle(contact)}>{contactHandle(contact)}</span>
               {phoneNumber && <button type="button" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted sm:size-7"
-                aria-label="Copiar teléfono" title="Copiar teléfono"
-                onClick={() => void navigator.clipboard.writeText(phoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
+                aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
+                onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
                 <Copy className="size-3.5" />
               </button>}
             </div>
