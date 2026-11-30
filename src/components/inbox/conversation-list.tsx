@@ -1,4 +1,5 @@
 "use client";
+const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
@@ -564,7 +565,7 @@ export function ConversationList({
       <Dialog open={!!menuConversation} onOpenChange={open => {if(!open) setMenuConversation(null);}}>
         <DialogContent className="max-w-xs p-4">
           <DialogHeader><DialogTitle>Opciones del chat</DialogTitle></DialogHeader>
-          <p className="truncate text-sm font-medium text-foreground">{menuConversation?.contact?.name || menuConversation?.contact?.phone || "Cliente"}</p>
+          <p className="truncate text-sm font-medium text-foreground">{displayPhone(menuConversation?.contact?.name || menuConversation?.contact?.phone) || "Cliente"}</p>
           <button type="button" disabled={archiveBusy}
             className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border px-3 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
             onClick={() => {if(menuConversation) void changeArchived(menuConversation,!archivedIds.has(menuConversation.id));}}>
@@ -601,7 +602,7 @@ function ConversationItem({
 }: ConversationItemProps) {
   const {aliases}=useContactAliases();
   const contact = conversation.contact;
-  const displayName = (contact?.id && aliases[contact.id]) || contact?.name || contact?.phone || t("unknown");
+  const displayName = displayPhone((contact?.id && aliases[contact.id]) || contact?.name || contact?.phone) || t("unknown");
   const initials = displayName.charAt(0).toUpperCase();
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
