@@ -207,7 +207,6 @@ export function MessageThread({
   const [nameSaving,setNameSaving]=useState(false);
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
-  const [notesEditSignal, setNotesEditSignal] = useState(0);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [agendaOpen, setAgendaOpen] = useState(false);
   useEffect(() => { setSummaryExpanded(false); setAgendaOpen(false); }, [conversation?.id]);
@@ -1210,7 +1209,7 @@ export function MessageThread({
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <ConversationStage key={conversation.id} conversationId={conversation.id} />
-      <ConversationNotes key={contact.id} contactId={contact.id} editSignal={notesEditSignal} />
+      <ConversationNotes key={contact.id} contactId={contact.id} />
 
       {/* Messages Area */}
       <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-4 sm:py-4">
