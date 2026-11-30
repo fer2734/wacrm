@@ -113,6 +113,7 @@ interface MessageComposerProps {
   conversationId: string;
   sessionExpired: boolean;
   onSend: (text: string, replyToId?: string) => void;
+  onAddNote?: (text: string) => Promise<boolean>;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
   onOpenTemplates: () => void;
@@ -135,6 +136,7 @@ export function MessageComposer({
   conversationId,
   sessionExpired,
   onSend,
+  onAddNote,
   onSendMedia,
   onSendInteractive,
   onOpenTemplates,
@@ -145,6 +147,10 @@ export function MessageComposer({
   const tGate = useTranslations("GatedButton");
 
   const [text, setText] = useState("");
+  const [noteMode,setNoteMode]=useState(false);
+  const [noteText,setNoteText]=useState("");
+  const [noteSaving,setNoteSaving]=useState(false);
+  const saveNote=async()=>{if(!onAddNote||!noteText.trim()||noteSaving)return;setNoteSaving(true);try{if(await onAddNote(noteText.trim()))setNoteText("");}finally{setNoteSaving(false);}};
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -554,6 +560,8 @@ export function MessageComposer({
 
   return (
     <div className="border-t border-border bg-card p-3">
+      {onAddNote && <div className="mb-2 flex gap-1 text-xs"><button type="button" onClick={()=>setNoteMode(false)} className={cn("rounded-md px-3 py-1.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" onClick={()=>setNoteMode(true)} className={cn("rounded-md px-3 py-1.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
+      {noteMode ? <div className="space-y-1"><div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={2} placeholder="Escribí una nota de seguimiento..." className="min-w-0 flex-1 resize-none rounded-xl border border-amber-400 bg-amber-50 p-2 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><Button type="button" disabled={noteSaving||!noteText.trim()} onClick={()=>void saveNote()}>{noteSaving?"Guardando…":"Guardar"}</Button></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -794,6 +802,7 @@ export function MessageComposer({
         </p>
       )}
 
+      </>}
       {/* Interactive-message builder dialog. */}
       <Dialog open={interactiveOpen} onOpenChange={setInteractiveOpen}>
         <DialogContent className="sm:max-w-2xl">
