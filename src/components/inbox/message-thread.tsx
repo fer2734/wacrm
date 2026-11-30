@@ -1,4 +1,5 @@
 "use client";
+const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 
 import {es} from "date-fns/locale";
@@ -861,7 +862,7 @@ export function MessageThread({
   }, [reactions]);
 
   const contactDisplayName =
-    contact?.name || (contact ? contactHandle(contact) : "") || t("customer");
+    contact?.name || (contact ? displayPhone(contactHandle(contact)) : "") || t("customer");
 
   // Author label for a quoted message: "You" when we sent the parent,
   // contact name when the customer sent it.
@@ -987,7 +988,7 @@ export function MessageThread({
     );
   }
 
-  const displayName = aliases[contact.id] || contact.name || contactHandle(contact);
+  const displayName = displayPhone(aliases[contact.id] || contact.name || contactHandle(contact));
   const phoneNumber = contact.phone || "";
   const localPhoneNumber = phoneNumber.replace(/^\+?549(?=\d{10}$)/, "");
   const messageGroups = groupMessagesByDate(messages);
@@ -1042,7 +1043,7 @@ export function MessageThread({
               </button>
             </div>
             <div className="flex min-w-0 items-center gap-0.5 text-[11px] leading-tight text-muted-foreground sm:gap-1 sm:text-xs">
-              <span className="min-w-0 truncate" title={contactHandle(contact)}>{contactHandle(contact)}</span>
+              <span className="min-w-0 truncate" title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
               {phoneNumber && <button type="button" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted sm:size-7"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
                 onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
@@ -1245,7 +1246,7 @@ export function MessageThread({
                           authorLabel:
                             parent.sender_type === "agent" || parent.sender_type === "bot"
                               ? t("me") 
-                              : contact?.name || contact?.phone || t("unknown"),
+                              : displayPhone(contact?.name || contact?.phone) || t("unknown"),
                           preview: buildReplyPreview(parent, tQuote),
                         }
                       : null;
