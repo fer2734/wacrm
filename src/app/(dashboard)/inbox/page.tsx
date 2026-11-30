@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useState, useCallback, useEffect, useRef } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -43,7 +43,6 @@ export default function InboxPage() {
 function InboxPageInner() {
   const t = useTranslations("Inbox.page");
   const { user, isAgent } = useAuth();
-  const router = useRouter();
   const searchParams = useSearchParams();
   /**
    * `?c=<id>` deep-link support. Used when landing here from the
@@ -110,6 +109,34 @@ function InboxPageInner() {
   // back to the deep-linked conversation if they've already clicked
   // elsewhere.
   const autoSelectedForDeepLinkRef = useRef<string | null>(null);
+  const listPaneRef = useRef<HTMLDivElement>(null);
+  const listScrollRef = useRef(0);
+  const openedFromListRef = useRef(false);
+  const activeIdRef = useRef<string | null>(null);
+  const clearThread = useCallback(() => {
+    activeIdRef.current = null;
+    autoSelectedForDeepLinkRef.current = null;
+    setActiveConversation(null);
+    setActiveContact(null);
+    setMessages([]);
+  }, []);
+  useEffect(() => {
+    const onPop = () => {
+      const id = new URLSearchParams(window.location.search).get("c");
+      if (!id) { openedFromListRef.current = false; clearThread(); }
+      else if (id !== activeIdRef.current) { autoSelectedForDeepLinkRef.current = null; setResyncToken(n => n + 1); }
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [clearThread]);
+  useEffect(() => {
+    if (activeConversation) { activeIdRef.current = activeConversation.id; return; }
+    const frame = requestAnimationFrame(() => {
+      const viewport = listPaneRef.current?.querySelector<HTMLElement>("[data-radix-scroll-area-viewport]");
+      if (viewport) viewport.scrollTop = listScrollRef.current;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeConversation]);
 
   // Tracks conversations whose hydrate fetch is currently in flight. The
   // conv-INSERT and the first-message-INSERT events both call into
@@ -474,6 +501,9 @@ function InboxPageInner() {
       // when conversationId changes — so messages would stay empty until
       // the user navigated away and back. Bail out early instead.
       if (activeConversation?.id === conv.id) return;
+      const viewport = listPaneRef.current?.querySelector<HTMLElement>("[data-radix-scroll-area-viewport]");
+      if (!activeConversation && viewport) listScrollRef.current = viewport.scrollTop;
+      activeIdRef.current = conv.id;
       setActiveConversation(conv);
       setActiveContact(conv.contact ?? null);
       setMessages([]);
@@ -504,23 +534,32 @@ function InboxPageInner() {
       // Reflect the selection in the URL so a refresh lands the user
       // back in the same thread, and so copy-paste links work. Use
       // replace() to avoid polluting browser history with every click.
-      router.replace(`/inbox?c=${conv.id}`, { scroll: false });
+      const url = new URL(window.location.href);
+      url.searchParams.set("c", conv.id);
+      if (!activeConversation) {
+        openedFromListRef.current = true;
+        window.history.pushState(null, "", url);
+      } else {
+        window.history.replaceState(null, "", url);
+      }
     },
-    [activeConversation?.id, router]
+    [activeConversation]
   );
 
   // Mobile "back" — deselect the conversation so the list pane comes
   // back. Also clears the ?c= param so a refresh lands on the list
   // instead of re-opening the thread the user just backed out of.
   const handleCloseConversation = useCallback(() => {
-    setActiveConversation(null);
-    setActiveContact(null);
-    setMessages([]);
-    // Clearing the ref lets the deep-link auto-selector fire again if
-    // the user later visits /inbox?c=<same-id> — desirable UX.
-    autoSelectedForDeepLinkRef.current = null;
-    router.replace("/inbox", { scroll: false });
-  }, [router]);
+    clearThread();
+    if (openedFromListRef.current) {
+      openedFromListRef.current = false;
+      window.history.back();
+    } else {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("c");
+      window.history.replaceState(null, "", url);
+    }
+  }, [clearThread]);
 
 
   const handleMessagesLoaded = useCallback(
@@ -605,6 +644,7 @@ function InboxPageInner() {
             Hidden on mobile when a conversation is selected so the
             thread can occupy the full width. Always visible on lg+. */}
         <div
+          ref={listPaneRef}
           className={cn(
             "flex h-full min-w-0 flex-1 lg:flex-none",
             hasActiveConv ? "hidden lg:flex" : "flex",
