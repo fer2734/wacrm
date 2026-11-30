@@ -46,23 +46,23 @@ export function BotIntakeSummary({ conversationId }: { conversationId: string })
   }, [conversationId]);
 
   const rows = labels
-    .filter(([key]) => typeof vars?.[key] === "string" && String(vars[key]).trim().length > 0)
-    .map(([key, label]) => ({ key, label, value: String(vars?.[key]).slice(0, 600) }));
+    .filter(([key]) => vars?.[key] != null && String(vars[key]).trim().length > 0)
+    .map(([key, label]) => ({ key, label, value: String(vars?.[key]).replace(/^"|"$/g, "").slice(0, 600) }));
 
   return (
     <section aria-label="Resumen del filtro del bot" className="shrink-0 border-b border-border bg-card px-3 py-3 sm:px-4">
       <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-foreground">
-        <ClipboardList className="size-4 text-primary" /> Resumen inicial del cliente
+        <ClipboardList className="size-4 text-primary" /> Resumen del flujo
       </h3>
       {loading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando filtro...</p>
         : error ? <p className="text-xs text-destructive">No se pudo consultar el resumen del bot.</p>
-        : rows.length === 0 ? <p className="text-xs text-muted-foreground">Este chat todavía no tiene un filtro inicial registrado.</p>
-        : <dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-border bg-background p-3 text-sm sm:grid-cols-2">
+        : rows.length === 0 ? <p className="text-xs text-muted-foreground">No hay respuestas del flujo registradas.</p>
+        : <><dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-border bg-background p-3 text-sm sm:grid-cols-2">
             {rows.map(row => <div key={row.key} className="min-w-0">
               <dt className="text-xs font-semibold text-muted-foreground">{row.label}</dt>
               <dd className="break-words font-medium text-foreground">{row.value}</dd>
             </div>)}
-          </dl>}
+          </dl>{rows.every(row=>row.key==="initial_message") && <p className="mt-2 text-xs text-muted-foreground">Todavía no hay respuestas del filtro registradas.</p>}</>}
     </section>
   );
 }
