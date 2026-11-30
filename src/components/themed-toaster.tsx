@@ -39,8 +39,20 @@ export function ThemedToaster() {
     <Toaster
       theme={isClient ? mode : DEFAULT_MODE}
       position="top-right"
+      duration={1400}
+      visibleToasts={2}
+      gap={5}
+      offset={12}
+      mobileOffset={8}
       toastOptions={{
         style: {
+          width: "fit-content",
+          maxWidth: "min(280px, calc(100vw - 24px))",
+          padding: "7px 10px",
+          fontSize: "12px",
+          lineHeight: "1.25",
+          borderRadius: "8px",
+          gap: "6px",
           background: "var(--popover)",
           border: "1px solid var(--border)",
           color: "var(--popover-foreground)",
