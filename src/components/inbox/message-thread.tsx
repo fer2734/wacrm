@@ -38,6 +38,7 @@ import {
   PanelRightClose,
   Copy,
   Pencil,
+  Info,
   CalendarPlus,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
@@ -1040,13 +1041,8 @@ export function MessageThread({
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-0.5">
-              <button type="button" onClick={() => setSummaryExpanded(v => !v)}
-                aria-expanded={summaryExpanded} aria-label="Ver u ocultar resumen inicial del filtro del cliente"
-                title="Ver resumen inicial del filtro del bot"
-                className="flex min-w-0 flex-1 items-center gap-0.5 text-left text-xs font-bold leading-tight text-foreground hover:text-primary sm:text-sm">
-                <span className="min-w-0 break-words [overflow-wrap:anywhere] line-clamp-2 sm:truncate">{displayName}</span>
-                <ChevronDown className={cn("size-4 shrink-0 text-primary transition-transform", summaryExpanded && "rotate-180")} />
-              </button>
+              <span className="min-w-0 flex-1 break-words line-clamp-2 text-xs font-bold sm:text-sm">{displayName}</span>
+              <button type="button" onClick={()=>setSummaryExpanded(true)} aria-label="Información del cliente" title="Información del cliente" className="flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted"><Info className="size-4"/></button>
               <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
                 aria-label="Editar nombre visible" title="Editar nombre visible"
                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
@@ -1202,7 +1198,8 @@ export function MessageThread({
 
       <Dialog open={summaryExpanded} onOpenChange={setSummaryExpanded}>
         <DialogContent className="max-h-[80dvh] max-w-sm overflow-y-auto p-3 sm:max-w-lg">
-          <DialogHeader><DialogTitle>Filtro inicial de {displayName}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Información del cliente</DialogTitle></DialogHeader>
+          <div className="space-y-1 text-sm"><p><strong>Nombre:</strong> {displayName}</p><p><strong>Teléfono:</strong> {localPhoneNumber}</p>{contact.email && <p><strong>Email:</strong> {contact.email}</p>}</div>
           {summaryExpanded && <BotIntakeSummary key={conversation.id} conversationId={conversation.id} />}
         </DialogContent>
       </Dialog>
