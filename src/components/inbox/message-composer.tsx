@@ -115,6 +115,7 @@ interface MessageComposerProps {
   sessionExpired: boolean;
   onSend: (text: string, replyToId?: string) => void;
   onAddNote?: (text: string) => Promise<boolean>;
+  onAddAudioNote?: (file: File) => Promise<boolean>;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
   onOpenTemplates: () => void;
@@ -138,6 +139,7 @@ export function MessageComposer({
   sessionExpired,
   onSend,
   onAddNote,
+  onAddAudioNote,
   onSendMedia,
   onSendInteractive,
   onOpenTemplates,
@@ -151,6 +153,12 @@ export function MessageComposer({
   const [noteMode,setNoteMode]=useState(false);
   const [noteText,setNoteText]=useState("");
   const [noteSaving,setNoteSaving]=useState(false);
+  const noteAudioInput=useRef<HTMLInputElement>(null);
+  const audioInput=useRef<HTMLInputElement>(null);
+  const [noteAudio,setNoteAudio]=useState<File|null>(null);
+  const [noteAudioUrl,setNoteAudioUrl]=useState("");
+  const [noteAudioSaving,setNoteAudioSaving]=useState(false);
+  useEffect(()=>{if(!noteAudio){setNoteAudioUrl("");return;}const url=URL.createObjectURL(noteAudio);setNoteAudioUrl(url);return()=>URL.revokeObjectURL(url);},[noteAudio]);
   const saveNote=async()=>{if(!onAddNote||!noteText.trim()||noteSaving)return;setNoteSaving(true);try{if(await onAddNote(noteText.trim()))setNoteText("");}finally{setNoteSaving(false);}};
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -464,6 +472,7 @@ export function MessageComposer({
         type: "audio/ogg",
       });
       if (file.size === 0) return; // cancelled / empty take
+      if (noteMode) {setNoteAudio(file);return;}
       if (file.size > MEDIA_MAX_BYTES_BY_KIND.audio) {
         toast.error(t("recordingTooLong"));
         return;
@@ -479,11 +488,11 @@ export function MessageComposer({
         setBusy(false);
       }
     },
-    [removeStaged, t],
+    [removeStaged, t, noteMode],
   );
 
   const startRecording = useCallback(async () => {
-    if (inputsDisabled || busy || recording) return;
+    if ((noteMode ? readOnly : inputsDisabled) || busy || recording) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
       toast.error(t("recordingUnsupported"));
       return;
@@ -514,7 +523,7 @@ export function MessageComposer({
       recorderRef.current = null;
       toast.error(t("microphoneDenied"));
     }
-  }, [inputsDisabled, busy, recording, finalizeRecording, t]);
+  }, [inputsDisabled, busy, recording, finalizeRecording, t, noteMode, readOnly]);
 
   const stopRecording = useCallback(() => {
     clearTimer();
@@ -571,8 +580,8 @@ export function MessageComposer({
 
   return (
     <div className="border-t border-border bg-card p-3">
-      {onAddNote && <div className="mb-2 flex gap-1 text-xs"><button type="button" onClick={()=>setNoteMode(false)} className={cn("rounded-md px-3 py-1.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" onClick={()=>setNoteMode(true)} className={cn("rounded-md px-3 py-1.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
-      {noteMode ? <div className="space-y-1"><div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={2} placeholder="Escribí una nota de seguimiento..." className="min-w-0 flex-1 resize-none rounded-xl border border-amber-400 bg-amber-50 p-2 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><Button type="button" disabled={noteSaving||!noteText.trim()} onClick={()=>void saveNote()}>{noteSaving?"Guardando…":"Guardar"}</Button></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
+      {onAddNote && <div className="mb-2 flex gap-1 text-xs"><button type="button" disabled={recording||busy||noteAudioSaving} onClick={()=>setNoteMode(false)} className={cn("rounded-md px-3 py-1.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" disabled={recording||busy||!!draft} onClick={()=>setNoteMode(true)} className={cn("rounded-md px-3 py-1.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
+      {noteMode ? <div className="space-y-1"><input ref={noteAudioInput} type="file" accept="audio/*" className="hidden" onChange={e=>{setNoteAudio(e.target.files?.[0]??null);e.target.value="";}}/>{recording?<div className="flex items-center gap-2"><span className="flex-1 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:<div className="flex gap-2"><button type="button" disabled={readOnly} onClick={()=>void startRecording()} className="flex items-center gap-1 text-xs text-primary"><Mic className="size-4"/> Grabar audio</button><button type="button" disabled={readOnly} onClick={()=>noteAudioInput.current?.click()} className="flex items-center gap-1 text-xs text-primary"><Paperclip className="size-4"/> Adjuntar audio</button></div>}<div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={2} placeholder="Escribí una nota de seguimiento..." className="min-w-0 flex-1 resize-none rounded-xl border border-amber-400 bg-amber-50 p-2 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><Button type="button" disabled={noteSaving||!noteText.trim()} onClick={()=>void saveNote()}>{noteSaving?"Guardando…":"Guardar"}</Button></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -599,6 +608,7 @@ export function MessageComposer({
         </div>
       )}
 
+      <input ref={audioInput} type="file" accept="audio/*" className="hidden" onChange={e=>{if(e.target.files?.[0])void stageUpload("audio",e.target.files[0]);e.target.value="";}}/>
       {/* Hidden file inputs driven by the attach menu. */}
       <input
         ref={imageInputRef}
@@ -702,6 +712,7 @@ export function MessageComposer({
                 <FileText className="mr-2 h-4 w-4" />
                 {t("document")}
               </DropdownMenuItem>
+              <DropdownMenuItem onClick={()=>audioInput.current?.click()}><Mic className="mr-2 h-4 w-4"/>Adjuntar audio</DropdownMenuItem>
               <DropdownMenuItem onClick={() => void startRecording()}>
                 <Mic className="mr-2 h-4 w-4" />
                 {t("voiceNote")}
