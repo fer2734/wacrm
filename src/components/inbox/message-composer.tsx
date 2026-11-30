@@ -240,7 +240,7 @@ export function MessageComposer({
     el.style.height = "auto";
     const fullHeight = el.scrollHeight + (el.offsetHeight - el.clientHeight);
     const maxHeight = Math.max(88, Math.min(180, window.innerHeight * 0.28));
-    el.style.height = `${Math.min(Math.max(44, fullHeight), maxHeight)}px`;
+    el.style.height = `${Math.min(Math.max(52, fullHeight), maxHeight)}px`;
     el.style.overflowY = fullHeight > maxHeight ? "auto" : "hidden";
   }, []);
 
@@ -669,7 +669,7 @@ export function MessageComposer({
           {/* Action buttons. On mobile this group wraps to its own row
               below the textarea (basis-full + order-2) so the input gets
               the full width; on sm+ it sits inline before the textarea. */}
-          <div className="order-2 flex basis-full items-end gap-2 sm:order-1 sm:basis-auto">
+          <div className="order-3 flex basis-full items-end gap-2 sm:order-1 sm:basis-auto">
           {/* Attach menu — photo / video / document / voice. */}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -777,16 +777,16 @@ export function MessageComposer({
                 ? t("readOnlyPlaceholder")
                 : sessionExpired
                   ? t("sessionExpiredPlaceholder")
-                  : "Escribí un mensaje…"
+                  : "Escribí un mensaje"
             }
             disabled={sessionExpired || readOnly}
-            rows={1}
+            rows={2}
             // Textarea keeps its own inline title — the GatedButton
             // wrapping pattern doesn't apply to non-button inputs.
             // The placeholder text also surfaces the read-only state.
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
-              "order-1 min-h-[44px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-normal text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-2",
+              "order-1 min-h-[48px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-normal text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-2",
               (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
             )}
           />
@@ -795,11 +795,11 @@ export function MessageComposer({
             size="sm"
             canAct={!readOnly}
             gateReason={tGate("reasons.sendMessages")}
-            disabled={!text.trim() || sessionExpired || sending}
-            onClick={handleSend}
-            className="order-1 h-10 w-10 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
+            disabled={sessionExpired || sending || busy}
+            onClick={text.trim() ? handleSend : () => void startRecording()}
+            className="order-2 h-11 w-11 shrink-0 rounded-full bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
           >
-            <Send className="h-4 w-4" />
+            {text.trim() ? <Send className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
           </GatedButton>
         </div>
       )}
