@@ -171,13 +171,13 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
         <div className="mt-1 max-h-40 space-y-1 overflow-y-auto">
           {(showAll ? notes : notes.slice(0, 1)).map(note => (
             <div key={note.id} className="flex items-start justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <NoteContent value={note.note_text} />
                 <p className="mt-0.5 text-[10px] text-muted-foreground">
                   {note.created_at ? new Date(note.created_at).toLocaleString("es-AR") : ""}
                 </p>
               </div>
-              <button type="button" title="Editar nota" aria-label="Editar nota" onClick={() => editNote(note)}
+              <button type="button" disabled={note.note_text.startsWith("audio-note:")} title="Editar nota" aria-label="Editar nota" onClick={() => editNote(note)}
                 className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
                 <Pencil className="size-3.5" />
               </button>
