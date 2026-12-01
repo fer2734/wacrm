@@ -581,7 +581,7 @@ export function MessageComposer({
   return (
     <div className="border-t border-border bg-card p-3">
       {onAddNote && <div className="mb-2 flex gap-1 text-xs"><button type="button" disabled={recording||busy||noteAudioSaving} onClick={()=>setNoteMode(false)} className={cn("rounded-md px-3 py-1.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" disabled={recording||busy||!!draft} onClick={()=>setNoteMode(true)} className={cn("rounded-md px-3 py-1.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
-      {noteMode ? <div className="space-y-1"><input ref={noteAudioInput} type="file" accept="audio/*" className="hidden" onChange={e=>{setNoteAudio(e.target.files?.[0]??null);e.target.value="";}}/>{recording?<div className="flex items-center gap-2"><span className="flex-1 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:<div className="flex gap-2"><button type="button" disabled={readOnly} onClick={()=>void startRecording()} className="flex items-center gap-1 text-xs text-primary"><Mic className="size-4"/> Grabar audio</button><button type="button" disabled={readOnly} onClick={()=>noteAudioInput.current?.click()} className="flex items-center gap-1 text-xs text-primary"><Paperclip className="size-4"/> Adjuntar audio</button></div>}<div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={2} placeholder="Escribí una nota de seguimiento..." className="min-w-0 flex-1 resize-none rounded-xl border border-amber-400 bg-amber-50 p-2 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><Button type="button" disabled={noteSaving||!noteText.trim()} onClick={()=>void saveNote()}>{noteSaving?"Guardando…":"Guardar"}</Button></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
+      {noteMode ? <div className="space-y-1"><input ref={noteAudioInput} type="file" accept="audio/*" className="hidden" onChange={e=>{setNoteAudio(e.target.files?.[0]??null);e.target.value="";}}/>{recording?<div className="flex items-center gap-2"><span className="flex-1 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:<div className="flex gap-2"><button type="button" disabled={readOnly} onClick={()=>noteAudioInput.current?.click()} className="flex items-center gap-1 text-xs text-primary"><Paperclip className="size-4"/> Adjuntar audio</button></div>}<div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={2} placeholder="Escribí una nota" className="min-w-0 flex-1 resize-none rounded-xl border border-amber-400 bg-amber-50 p-2 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><div className="flex shrink-0 items-center gap-1.5"><Button type="button" variant="outline" className="h-10 w-10 rounded-full p-0" disabled={readOnly||recording||!!noteAudio||noteAudioSaving} onClick={()=>void startRecording()} aria-label="Grabar audio de nota" title="Grabar audio de nota"><Mic className="size-5"/></Button><Button type="button" className="h-10 w-10 rounded-full p-0" disabled={readOnly||noteSaving||!noteText.trim()} onClick={()=>void saveNote()} aria-label="Guardar nota" title="Guardar nota"><Send className="size-5"/></Button></div></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -802,17 +802,14 @@ export function MessageComposer({
             )}
           />
 
-          <GatedButton
-            size="sm"
-            canAct={!readOnly}
-            gateReason={tGate("reasons.sendMessages")}
-            disabled={sessionExpired || sending || busy}
-            onClick={text.trim() ? handleSend : () => void startRecording()}
-            className="order-2 h-11 w-11 shrink-0 rounded-full bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
-          >
-            {text.trim() ? <Send className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
-          </GatedButton>
-        </div>
+          <div className="order-2 ml-auto flex shrink-0 items-center gap-1.5 sm:order-3">
+            <GatedButton size="sm" canAct={!readOnly} gateReason={tGate("reasons.sendMessages")} disabled={sessionExpired || busy || recording} onClick={()=>void startRecording()} className="h-10 w-10 shrink-0 rounded-full border border-border bg-muted p-0 text-foreground hover:bg-muted/80 disabled:opacity-40" aria-label="Grabar audio" title="Grabar audio">
+              <Mic className="h-5 w-5"/>
+            </GatedButton>
+            <GatedButton size="sm" canAct={!readOnly} gateReason={tGate("reasons.sendMessages")} disabled={!text.trim() || sessionExpired || sending || busy} onClick={handleSend} className="h-10 w-10 shrink-0 rounded-full bg-primary p-0 hover:bg-primary/90 disabled:opacity-40" aria-label="Enviar mensaje" title="Enviar mensaje">
+              <Send className="h-5 w-5"/>
+            </GatedButton>
+          </div>        </div>
       )}
 
       {/* Hint sits outside the flex row so its height doesn't push
