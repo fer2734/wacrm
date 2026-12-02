@@ -307,3 +307,10 @@ html { font-size: var(--crm-desktop-font, 16px); }
   .crm-thread .crm-send-action { min-width: 36px; min-height: 36px; }
   *::-webkit-scrollbar { width: 5px; height: 5px; }
 }
+
+/* A chat owns exactly one stage selector, inside its commercial toolbar. */
+.crm-thread > .crm-stage-row,
+.crm-conversation-toolbar > .crm-stage-row ~ .crm-stage-row,
+.crm-thread > .crm-conversation-toolbar ~ .crm-conversation-toolbar {
+  display: none !important;
+}
