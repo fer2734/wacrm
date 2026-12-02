@@ -19,7 +19,8 @@ export function validateSalesAnswer(key:string,raw:string):ReplyCheck{
  if(/^(?:no lo se|no se|todavia no se|no tengo decidido|cualquiera|indistinto|a definir|otra|otro|no importa)$/.test(s))return {kind:"accept",value};
  if(key==="capital"||key==="cuota"){
    const short=/^\$?\s*(\d{1,3})\s*$/.exec(value);
-   if(short&&Number(short[1])>0)return {kind:"clarify",message:"¿Te referís a $"+(Number(short[1])*1000).toLocaleString("es-AR")+"? Indicá el importe completo en pesos, por favor."};
+   // In the local sales context, a positive bare 1–3 digit amount means thousands of pesos.
+   if(short&&Number(short[1])>0)return {kind:"accept",value:String(Number(short[1])*1000)};
    if(!/\d/.test(value)&&!/(?:mill[oó]n|millones|mil|medio|cero|nada|sin capital|sin entrega)/i.test(value))return {kind:"clarify",message:"Indicá un importe aproximado en pesos, por favor."};
  }
  if(key==="anios"&&!/\d/.test(value)&&!/\b(?:nuevo|usado|reciente|antiguo|modelo|kilometro|km)\b/.test(s))return {kind:"clarify",message:"Indicá un año aproximado, un rango de años o si buscás un 0 km."};
