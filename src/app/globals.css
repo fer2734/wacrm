@@ -290,3 +290,20 @@ html[data-theme="rose"] {
 }
 *::-webkit-scrollbar-corner { background: var(--card); }
 .crm-scrollbar { scrollbar-gutter: stable; }
+
+/* Independent mobile/desktop text scaling; no browser zoom restrictions. */
+html { font-size: var(--crm-desktop-font, 16px); }
+@media (max-width: 639px) {
+  html { font-size: var(--crm-mobile-font, 14px); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  .crm-message-bubble .text-sm { font-size: max(12px, .9375rem); line-height: 1.38; }
+  .crm-message-bubble .text-xs { font-size: max(11px, .8rem); line-height: 1.35; }
+  .crm-message-bubble [class~="text-[10px]"], .crm-message-bubble [class~="text-[11px]"] { font-size: max(10px, .72rem); }
+  .crm-thread .crm-composer textarea { font-size: max(12px, .9375rem); line-height: 1.35; }
+  .crm-thread .crm-composer textarea::placeholder { font-size: inherit; }
+  .crm-thread .crm-header-name { font-size: max(12px, .9375rem); }
+  .crm-thread .crm-header-phone { font-size: max(11px, .8rem); }
+  .crm-thread .crm-compact-action { min-width: 28px; min-height: 28px; }
+  .crm-thread .crm-header-action { min-width: 30px; min-height: 30px; }
+  .crm-thread .crm-send-action { min-width: 36px; min-height: 36px; }
+  *::-webkit-scrollbar { width: 5px; height: 5px; }
+}
