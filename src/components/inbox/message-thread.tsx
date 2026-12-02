@@ -38,7 +38,6 @@ import {
   PanelRightClose,
   Copy,
   Pencil,
-  Info,
   CalendarPlus,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
@@ -209,6 +208,7 @@ export function MessageThread({
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
+  useEffect(()=>setSummaryExpanded(false),[conversation?.id]);
   const [agendaOpen, setAgendaOpen] = useState(false);
   useEffect(() => { setSummaryExpanded(false); setAgendaOpen(false); }, [conversation?.id]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1019,11 +1019,11 @@ export function MessageThread({
     // clipped and the hover toolbar overlaps the Tags panel. Letting the
     // root shrink lets the bubbles' break-words / max-w caps apply.
     // Issue #257.
-    <div className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
+    <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="z-20 flex shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-2 py-1.5 sm:gap-2 sm:px-4 sm:py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+      <div className="z-20 flex shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (
@@ -1031,7 +1031,7 @@ export function MessageThread({
               type="button"
               onClick={onBack}
               aria-label={t("backToConversations")}
-              className="mr-1 flex size-8 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-muted sm:mr-0 lg:hidden"
+              className="crm-header-action flex size-8 shrink-0 items-center justify-center rounded-md text-foreground hover:bg-muted sm:mr-0 lg:hidden"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -1039,19 +1039,18 @@ export function MessageThread({
           <div className="hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-0.5">
-              <span className="min-w-0 flex-1 break-words line-clamp-2 text-xs font-bold sm:text-sm">{displayName}</span>
-              <button type="button" onClick={()=>setSummaryExpanded(true)} aria-label="Información del cliente" title="Información del cliente" className="flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted"><Info className="size-4"/></button>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0 sm:gap-x-2">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5">
+              <span className="crm-header-name min-w-0 truncate text-sm font-semibold" title={displayName}>{displayName}</span>
               <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
                 aria-label="Editar nombre visible" title="Editar nombre visible"
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
+                className="crm-compact-action flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
                 <Pencil className="size-3.5" />
               </button>
             </div>
-            <div className="flex min-w-0 items-center gap-0.5 text-[11px] leading-tight text-muted-foreground sm:gap-1 sm:text-xs">
-              <span className="min-w-0 truncate" title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
-              {phoneNumber && <button type="button" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted sm:size-7"
+            <div className="crm-header-phone flex shrink-0 items-center gap-0.5 whitespace-nowrap text-xs leading-tight text-muted-foreground">
+              <span title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
+              {phoneNumber && <button type="button" className="crm-compact-action inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted sm:size-7"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
                 onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
                 <Copy className="size-3.5" />
@@ -1076,7 +1075,7 @@ export function MessageThread({
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
-            className="inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-10 sm:w-auto sm:px-2">
+            className="crm-header-action inline-flex size-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-10 sm:w-auto sm:px-2">
             <CalendarPlus className="size-4" />
             <span className="hidden text-xs font-semibold sm:inline">Agendar</span>
           </button>
@@ -1196,20 +1195,16 @@ export function MessageThread({
         </div>
       </div>
 
-      <Dialog open={summaryExpanded} onOpenChange={setSummaryExpanded}>
-        <DialogContent className="max-h-[80dvh] max-w-sm overflow-y-auto p-3 sm:max-w-lg">
-          <DialogHeader><DialogTitle>Información del cliente</DialogTitle></DialogHeader>
-          <div className="space-y-1 text-sm"><p><strong>Nombre:</strong> {displayName}</p><p><strong>Teléfono:</strong> {localPhoneNumber}</p>{contact.email && <p><strong>Email:</strong> {contact.email}</p>}</div>
-          {summaryExpanded && <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id} />}
-        </DialogContent>
-      </Dialog>
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <ConversationStage key={conversation.id} conversationId={conversation.id} />
-      <ConversationNotes key={contact.id} contactId={contact.id} />
+      <ConversationNotes key={contact.id} contactId={contact.id} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1 text-xs font-semibold text-primary hover:bg-muted">Info <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
+      {summaryExpanded && <div className="max-h-[25dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card">
+        <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id}/>
+      </div>}
 
       {/* Messages Area */}
-      <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 sm:px-4 sm:py-4">
+      <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-4 sm:py-4">
         {loading && messages.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -1222,7 +1217,7 @@ export function MessageThread({
             </p>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-2 sm:space-y-4">
             {hasOlderMessages && onOlderMessagesLoaded && (
               <div className="flex justify-center">
                 <Button
@@ -1238,13 +1233,13 @@ export function MessageThread({
             {messageGroups.map((group) => (
               <div key={group.date}>
                 {/* Date separator */}
-                <div className="mb-4 flex items-center justify-center">
+                <div className="mb-1.5 flex items-center justify-center sm:mb-4">
                   <span className="rounded-full bg-muted px-3 py-1 text-[10px] font-medium text-muted-foreground">
                     {formatDateSeparator(group.date, t)}
                   </span>
                 </div>
                 {/* Messages */}
-                <div className="space-y-2">
+                <div className="space-y-1 sm:space-y-2">
                   {group.messages.map((msg) => {
                     const parent = msg.reply_to_message_id
                       ? messagesById.get(msg.reply_to_message_id)
