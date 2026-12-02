@@ -55,7 +55,7 @@ export function ConversationStage({ conversationId }: { conversationId: string }
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:flex-wrap sm:justify-center sm:px-3 sm:py-2.5">
+    <div className="crm-stage-row flex shrink-0 items-center gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:flex-wrap sm:justify-center sm:px-3 sm:py-2.5">
       <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-foreground sm:gap-2 sm:text-sm">
         <GitBranch className="size-3.5 text-primary sm:size-4" /><span className="sm:hidden">Etapa</span><span className="hidden sm:inline">{t("stage")}</span>
       </label>
