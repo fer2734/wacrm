@@ -32,13 +32,13 @@ export function ReplyQuote({
   return (
     <div
       className={cn(
-        "flex items-start gap-2 border-l-2 px-2 py-1",
+        "flex items-start gap-1 border-l-2 px-1.5 py-0.5 sm:gap-2 sm:px-2 sm:py-1",
         onPrimary ? "border-primary-foreground/50" : "border-primary",
         isChip
           ? "rounded-md bg-muted/80"
           : onPrimary
-            ? "mb-1.5 rounded-md bg-primary-foreground/15"
-            : "mb-1.5 rounded-md bg-background/20",
+            ? "mb-0.5 rounded-md sm:mb-1.5 bg-primary-foreground/15"
+            : "mb-0.5 rounded-md sm:mb-1.5 bg-background/20",
       )}
     >
       <div className="min-w-0 flex-1 overflow-hidden">
