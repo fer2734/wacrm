@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
+import { needsStageReview } from "@/lib/flows/stage-review";
 import { useRouter } from "next/navigation";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -57,6 +58,7 @@ const STATUS_COLORS: Record<ConversationStatus, string> = {
 interface SalesStageLabel {
   name: string;
   color: string;
+  reviewedAt?: string | null;
 }
 
 export function ConversationList({
@@ -138,6 +140,7 @@ export function ConversationList({
 
   // Sales stages are persisted on the opportunity (deals.stage_id), not
   // on a device. Fetch them in bulk so every visible chat has one label.
+  const [reviewOnly,setReviewOnly]=useState(false);
   const [salesStages, setSalesStages] = useState<Record<string, SalesStageLabel>>({});
   const conversationIdsKey = useMemo(
     () => conversations.map((conversation) => conversation.id).sort().join(","),
@@ -154,7 +157,7 @@ export function ConversationList({
       const [dealsResult, stagesResult] = await Promise.all([
         supabase
           .from("deals")
-          .select("conversation_id,stage_id,created_at")
+          .select("conversation_id,stage_id,created_at,stage_reviewed_at")
           .in("conversation_id", conversationIds)
           .order("created_at"),
         supabase.from("pipeline_stages").select("id,name,color"),
@@ -177,7 +180,7 @@ export function ConversationList({
       for (const deal of dealsResult.data ?? []) {
         if (!deal.conversation_id || next[deal.conversation_id]) continue;
         const selectedStage = stagesById.get(deal.stage_id);
-        if (selectedStage) next[deal.conversation_id] = selectedStage;
+        if (selectedStage) next[deal.conversation_id] = {...selectedStage,reviewedAt:deal.stage_reviewed_at};
       }
       setSalesStages(next);
     };
@@ -294,6 +297,8 @@ export function ConversationList({
     return m;
   }, [tags]);
 
+  const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now)).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now]);
+  const reviewCount=conversations.filter(conv=>reviewIds.has(conv.id)&&(showArchives?archivedIds.has(conv.id):!archivedIds.has(conv.id))).length;
   const filtered = useMemo(() => {
     let result = applyInboxFilter(conversations, filter, now);
 
@@ -317,8 +322,8 @@ export function ConversationList({
       });
     }
 
-    return result.filter(conv => showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id));
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives]);
+    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (!reviewOnly || reviewIds.has(conv.id)));
+  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -369,6 +374,7 @@ export function ConversationList({
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
+          {(reviewCount>0||reviewOnly)&&<button type="button" aria-pressed={reviewOnly} onClick={()=>setReviewOnly(v=>!v)} className={cn("rounded-md border px-2 py-1 text-xs font-medium",reviewOnly?"border-amber-500 bg-amber-500/15 text-foreground":"border-border text-muted-foreground")}>Revisar estado ({reviewCount})</button>}
           <button type="button" onClick={() => setShowArchives(x => !x)}
             aria-pressed={showArchives}
             className={cn("inline-flex min-h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold",showArchives ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-foreground hover:bg-muted")}>
@@ -551,6 +557,7 @@ export function ConversationList({
                 key={conv.id}
                 conversation={conv}
                 salesStage={salesStages[conv.id]}
+                reviewDue={reviewIds.has(conv.id)}
                 assigneeName={canManageMembers ? (conv.assigned_agent_id ? assigneeNames[conv.assigned_agent_id] || 'Asesor asignado' : 'Sin asignar') : undefined}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
@@ -582,6 +589,7 @@ export function ConversationList({
 interface ConversationItemProps {
   conversation: Conversation;
   salesStage?: SalesStageLabel;
+  reviewDue?: boolean;
   assigneeName?: string;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
@@ -593,6 +601,7 @@ interface ConversationItemProps {
 function ConversationItem({
   conversation,
   salesStage,
+  reviewDue,
   assigneeName,
   isActive,
   onSelect,
@@ -693,6 +702,7 @@ function ConversationItem({
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
             <span className="truncate">{salesStage?.name ?? "Sin estado de venta"}</span>
           </span>
+          {reviewDue && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground">Revisar estado</span>}
           {assigneeName && <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-foreground" title={assigneeName}><span className="truncate">{assigneeName}</span></span>}
         </div>
         {!assigneeName && !conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}
