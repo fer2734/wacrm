@@ -1198,7 +1198,7 @@ export function MessageThread({
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <div className="crm-conversation-toolbar shrink-0 min-w-0">
-        <ConversationStage key={conversation.id} conversationId={conversation.id} />
+        <ConversationStage key={conversation.id} conversationId={conversation.id} reviewEnabled={!!conversation.assigned_agent_id && (canManageMembers || conversation.assigned_agent_id===user?.id)} />
         <ConversationNotes key={contact.id} contactId={contact.id} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1.5 text-xs font-semibold text-foreground hover:bg-muted">Resumen <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
         {summaryExpanded && <div className="max-h-[25dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card">
           <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id}/>
