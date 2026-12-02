@@ -112,14 +112,15 @@ const bottomNavItems = [
 ];
 
 interface SidebarProps {
-  /** Controlled on mobile by the Header's hamburger button. Ignored on lg+. */
+  /** Mobile drawer visibility; desktop visibility is independent. */
   open?: boolean;
   onClose?: () => void;
+  desktopOpen?: boolean;
 }
 
 import { useTranslations } from "next-intl";
 
-export function Sidebar({ open = false, onClose }: SidebarProps) {
+export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarProps) {
   const t = useTranslations("Sidebar");
   const pathname = usePathname();
   const { profile, profileLoading, account, accountRole, user, signOut } = useAuth();
@@ -185,8 +186,9 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           "fixed inset-y-0 left-0 z-40 flex h-full w-64 flex-col border-r border-border bg-card",
           "transition-transform duration-200 ease-out will-change-transform",
           open ? "translate-x-0" : "-translate-x-full",
-          // Desktop: static, always visible — reset all the mobile framing.
-          "lg:static lg:z-0 lg:w-60 lg:translate-x-0 lg:transition-none",
+          // Desktop: full navigation by default, manually collapsible.
+          "lg:static lg:z-0 lg:w-60 lg:shrink-0 lg:translate-x-0 lg:transition-none",
+          desktopOpen ? "lg:flex" : "lg:hidden",
         )}
         aria-label={t("primaryNav")}
       >
