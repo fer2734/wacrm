@@ -502,7 +502,7 @@ async function executeHandoff(
 ): Promise<void> {
   const cfg = node.config as { assign_to?: string; note?: string; round_robin?: boolean };
   if (cfg.round_robin && run.conversation_id) {
-    const labels: Record<string,string> = { nombre:"Nombre", localidad:"Localidad", tipo_vehiculo:"Vehículo", marca:"Marca", modelo:"Modelo", anios:"Años aproximados", cilindrada:"Cilindrada", tiene_capital:"Tiene capital", capital:"Capital disponible", cuota:"Cuota mensual", initial_message:"Consulta inicial", additional_details:"Información complementaria" };
+    const labels: Record<string,string> = { nombre:"Nombre", localidad:"Localidad", tipo_vehiculo:"Vehículo", marca:"Marca", modelo:"Modelo", anios:"Años aproximados", cilindrada:"Cilindrada", tiene_capital:"Tiene capital", capital:"Capital disponible", cuota:"Cuota mensual", vehiculo:"Vehículo solicitado",usado:"Usado para entregar",year:"Año",tipo_operacion:"Operación",operacion:"Operación", additional_details:"Información complementaria" };
     const reason = node.node_key === "fallback" ? "Derivación por respuesta no reconocida" : node.node_key === "human_request" ? "Solicitud de atención humana" : "Consulta comercial recibida";
     const summary = [reason, ...Object.entries(labels).filter(([key]) => run.vars[key] != null && String(run.vars[key]).trim()).map(([key,label]) => label + ": " + String(run.vars[key]))].join("\n");
     // The regular intake sends its farewell in the preceding despedida node.
@@ -1338,7 +1338,7 @@ async function startNewRun(
       conversation_id: input.conversationId,
       status: "active",
       current_node_key: flow.entry_node_id,
-      ...((flow.trigger_config as Record<string, unknown>).sales_intake === true ? { vars: { initial_message: input.message.kind === "text" ? input.message.text : input.message.reply_title, ...(input.message.kind === "text" && openingVehicle(input.message.text) ? { vehiculo: openingVehicle(input.message.text) } : {}) } } : {}),
+      ...((flow.trigger_config as Record<string, unknown>).sales_intake === true ? { vars: { ...(input.message.kind === "text" && openingVehicle(input.message.text) ? { vehiculo: openingVehicle(input.message.text) } : {}) } } : {}),
     })
     .select("*")
     .maybeSingle();
