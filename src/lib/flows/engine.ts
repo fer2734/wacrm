@@ -1313,14 +1313,29 @@ async function handleReplyForActiveRun(
  */
 async function repromptSalesAnswer(
   db: AdminClient, run: FlowRunRow, node: FlowNodeRow,
-  nodes: Map<string, FlowNodeRow>, explanation?: string,
+  _nodes: Map<string, FlowNodeRow>, explanation?: string,
 ): Promise<DispatchInboundResult> {
   if (!(await claimReplyTransition(db, run, node.node_key))) return lostReplyRace(db, run, node.node_key);
+  const seq = run.transition_seq;
+  const common = {accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id!,contactId:run.contact_id!,stopWhenAssigned:true};
+  // Failure to send the optional explanation must not cancel the run.
+  if (explanation) {
+    try { await engineSendText({...common,text:explanation}); }
+    catch (err) { await logEvent(db,run.id,"error",node.node_key,{reason:"sales_explanation_failed"}); }
+  }
   try {
-    if (explanation && run.contact_id && run.conversation_id) {
-      await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:explanation});
+    // Re-check the active transition after the optional explanation.
+    const {data:current,error}=await db.from("flow_runs").select("id").eq("id",run.id).eq("status","active").eq("transition_seq",seq).eq("current_node_key",node.node_key).maybeSingle();
+    if (error || !current) return {consumed:true,flow_run_id:run.id,outcome:"fallback_fired"};
+    if (node.node_type==="send_buttons") await sendButtonsAndSuspend(db,run,node);
+    else if (node.node_type==="send_list") await sendListAndSuspend(db,run,node);
+    else if (node.node_type==="collect_input") {
+      const cfg=node.config as unknown as CollectInputNodeConfig;
+      const {whatsapp_message_id}=await engineSendText({...common,text:interpolateVars(cfg.prompt_text,run.vars)});
+      const {data:msg}=await db.from("messages").select("id").eq("message_id",whatsapp_message_id).eq("conversation_id",run.conversation_id!).maybeSingle();
+      if(msg) await db.from("flow_runs").update({last_prompt_message_id:msg.id}).eq("id",run.id).eq("status","active").eq("transition_seq",seq).eq("current_node_key",node.node_key);
+      await logEvent(db,run.id,"message_sent",node.node_key,{node_type:"collect_input",whatsapp_message_id});
     }
-    await advanceFromNodeKey(db, run, node.node_key, nodes);
   } catch (err) {
     await logEvent(db,run.id,"error",node.node_key,{reason:"sales_clarification_failed",detail:err instanceof Error?err.message:String(err)});
   }
