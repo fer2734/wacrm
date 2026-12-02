@@ -13,7 +13,7 @@ type Stage={id:string;name:string;pipeline_id:string;color:string};
 type Edit={id:string;kind:"name"|"info"|"note";note?:string;text:string};
 const PAGE=30;
 const localPhone=(s:string|null)=>(s??"").replace(/^\+?549(?=\d{10}$)/,"");
-const fields:Record<string,string>={tipo_vehiculo:"Vehículo",vehiculo:"Vehículo solicitado",marca:"Marca",modelo:"Modelo",anios:"Año",year:"Año",cilindrada:"Cilindrada",tiene_capital:"Tiene capital",capital:"Capital disponible",cuota:"Cuota mensual",usado:"Usado para entregar",localidad:"Localidad",tipo_operacion:"Operación",operacion:"Operación",additional_details:"Detalles adicionales",initial_message:"Consulta inicial"};
+const fields:Record<string,string>={tipo_vehiculo:"Vehículo",vehiculo:"Vehículo solicitado",marca:"Marca",modelo:"Modelo",anios:"Año",year:"Año",cilindrada:"Cilindrada",tiene_capital:"Tiene capital",capital:"Capital disponible",cuota:"Cuota mensual",usado:"Usado para entregar",localidad:"Localidad",tipo_operacion:"Operación",operacion:"Operación",additional_details:"Detalles adicionales"};
 function info(row:Row){if(row.sales_info!==null)return row.sales_info;return Object.entries(fields).filter(([k])=>row.vars?.[k]!=null&&String(row.vars[k]).trim()).map(([k,label])=>label+": "+String(row.vars[k]).replace(/^"|"$/g,"")).join("\n");}
 export default function FollowupPage(){
  const {accountId,user,canSendMessages}=useAuth();const {aliases,save:saveAlias}=useContactAliases();
