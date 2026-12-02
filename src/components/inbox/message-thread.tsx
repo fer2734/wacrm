@@ -1022,7 +1022,7 @@ export function MessageThread({
     <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="z-20 flex shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3">
+      <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3">
         <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
@@ -1039,7 +1039,7 @@ export function MessageThread({
           <div className="hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0 sm:gap-x-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0">
             <div className="flex min-w-0 flex-1 items-center gap-0.5">
               <span className="crm-header-name min-w-0 truncate text-sm font-semibold" title={displayName}>{displayName}</span>
               <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
@@ -1048,7 +1048,7 @@ export function MessageThread({
                 <Pencil className="size-3.5" />
               </button>
             </div>
-            <div className="crm-header-phone flex shrink-0 items-center gap-0.5 whitespace-nowrap text-xs leading-tight text-muted-foreground">
+            <div className="crm-header-phone flex shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground">
               <span title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
               {phoneNumber && <button type="button" className="crm-compact-action inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted sm:size-7"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
@@ -1071,7 +1071,7 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-2 pl-1">
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
@@ -1198,7 +1198,7 @@ export function MessageThread({
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <ConversationStage key={conversation.id} conversationId={conversation.id} />
-      <ConversationNotes key={contact.id} contactId={contact.id} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1 text-xs font-semibold text-primary hover:bg-muted">Info <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
+      <ConversationNotes key={contact.id} contactId={contact.id} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1.5 text-xs font-semibold text-foreground hover:bg-muted">Resumen <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
       {summaryExpanded && <div className="max-h-[25dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card">
         <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id}/>
       </div>}
