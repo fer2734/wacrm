@@ -12,9 +12,12 @@ describe("Valle sales intake guard",()=>{
  it.each([["CAMIONETA","camioneta"],["Mejor una moto","moto"],["Prefiero un auto","auto"]])("recognizes explicit changes %s",(text,choice)=>expect(salesVehicleChoice(text)).toBe(choice));
  it("does not confuse actual models with a vehicle switch",()=>expect(salesVehicleChoice("Toyota Hilux")).toBeNull());
  it.each([["marca","No lo sé"],["marca","Toyota"],["modelo","Hilux SRX 2.8"],["modelo","208"],["anios","2015"],["anios","0 km"],["capital","4 millones"],["cuota","500.000"],["cuota","500 mil"],["nombre","Me llamo Pedro"],["localidad","General Roca"]])("preserves valid %s: %s",(key,text)=>expect(validateSalesAnswer(key,text)).toEqual({kind:"accept",value:text}));
- it("asks for the complete amount without guessing",()=>{
-   expect(validateSalesAnswer("cuota","600")).toEqual({kind:"clarify",message:expect.stringContaining("600.000")});
-   expect(validateSalesAnswer("cuota","600000").kind).toBe("accept");
+ it("accepts common shorthand amounts without extra questions",()=>{
+   expect(validateSalesAnswer("cuota","600")).toEqual({kind:"accept",value:"600000"});
+   expect(validateSalesAnswer("capital","500")).toEqual({kind:"accept",value:"500000"});
+   expect(validateSalesAnswer("cuota","600000")).toEqual({kind:"accept",value:"600000"});
+   expect(validateSalesAnswer("modelo","208")).toEqual({kind:"accept",value:"208"});
+   expect(validateSalesAnswer("capital","0")).toEqual({kind:"accept",value:"0"});
  });
  it("does not save obviously invalid year or capital",()=>{
    expect(validateSalesAnswer("anios","hola").kind).toBe("clarify");
