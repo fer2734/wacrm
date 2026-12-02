@@ -1,76 +1,77 @@
 "use client";
-
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import { GitBranch, Loader2 } from "lucide-react";
+import { GitBranch, Loader2, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
+import { useCan } from "@/hooks/use-can";
+import { needsStageReview } from "@/lib/flows/stage-review";
 import type { PipelineStage } from "@/types";
 
-export function ConversationStage({ conversationId }: { conversationId: string }) {
-  const t = useTranslations("SalesFunnel");
-  const supabase = createClient();
-  const [stages, setStages] = useState<(PipelineStage & { pipeline: { name: string } })[]>([]);
-  const [stageId, setStageId] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const load = useCallback(async () => {
-    const [stageResult, dealResult] = await Promise.all([
-      supabase.from("pipeline_stages").select("*, pipeline:pipelines!inner(name)").order("position"),
-      supabase.from("deals").select("stage_id,pipeline_id").eq("conversation_id", conversationId).order("created_at").limit(1),
-    ]);
-    return { stageResult, dealResult };
-  }, [supabase, conversationId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void load().then(({ stageResult, dealResult }) => {
-      if (cancelled) return;
-      setStages((stageResult.data ?? []).filter(stage => stage.pipeline_id === dealResult.data?.[0]?.pipeline_id));
-      setStageId(dealResult.data?.[0]?.stage_id ?? "");
-      setFailed(!!stageResult.error || !!dealResult.error);
-      setLoading(false);
-    });
-    const channel = supabase.channel(`chat-stage-${conversationId}`).on("postgres_changes", {
-      event: "*", schema: "public", table: "deals", filter: `conversation_id=eq.${conversationId}`,
-    }, () => { void load().then(({ dealResult }) => {
-      if (!cancelled && !dealResult.error) setStageId(dealResult.data?.[0]?.stage_id ?? "");
-    }); }).subscribe();
-    return () => { cancelled = true; void supabase.removeChannel(channel); };
-  }, [load, supabase, conversationId]);
-
-  async function changeStage(next: string) {
-    if (!next || saving) return;
-    setSaving(true);
-    const { error } = await supabase.rpc("set_conversation_stage", {
-      p_conversation_id: conversationId, p_stage_id: next,
-    });
-    setSaving(false);
-    if (error) { toast.error(t("saveFailed")); return; }
-    setStageId(next);
-    window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
-    toast.success(t("saved"));
-  }
-
-  return (
-    <div className="crm-stage-row flex shrink-0 items-center gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:flex-wrap sm:justify-center sm:px-3 sm:py-2.5">
-      <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-foreground sm:gap-2 sm:text-sm">
-        <GitBranch className="size-3.5 text-primary sm:size-4" /><span className="sm:hidden">Etapa</span><span className="hidden sm:inline">{t("stage")}</span>
-      </label>
-      {(loading || saving) && <Loader2 className="size-4 animate-spin" aria-label={t("saving")} />}
-      <select
-        id={`sales-stage-${conversationId}`}
-        value={stageId}
-        disabled={loading || saving || failed || stages.length === 0}
-        onChange={(event) => void changeStage(event.target.value)}
-        className="crm-compact-action h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-9 sm:w-64 sm:flex-none sm:px-3 sm:text-sm"
-      >
-        {!stageId && <option value="" disabled>{loading ? t("loading") : t("chooseStage")}</option>}
-        {stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
-      </select>
-      {failed && <p role="alert" className="w-full text-center text-xs">{t("loadFailed")}</p>}
-    </div>
-  );
+export function ConversationStage({ conversationId, reviewEnabled=true }: { conversationId: string; reviewEnabled?: boolean }) {
+ const t=useTranslations("SalesFunnel");
+ const supabase=useMemo(()=>createClient(),[]);
+ const canEdit=useCan("send-messages");
+ const [stages,setStages]=useState<PipelineStage[]>([]);
+ const [stageId,setStageId]=useState("");
+ const [reviewedAt,setReviewedAt]=useState<string|null>(null);
+ const [now,setNow]=useState(()=>Date.now());
+ const [loading,setLoading]=useState(true);
+ const [saving,setSaving]=useState(false);
+ const [failed,setFailed]=useState(false);
+ const load=useCallback(async()=>{
+  const [stageResult,dealResult]=await Promise.all([
+   supabase.from("pipeline_stages").select("*").order("position"),
+   supabase.from("deals").select("stage_id,pipeline_id,stage_reviewed_at").eq("conversation_id",conversationId).order("created_at").limit(1)
+  ]);
+  return {stageResult,dealResult};
+ },[supabase,conversationId]);
+ useEffect(()=>{
+  let cancelled=false;let request=0;
+  const sync=async()=>{
+   const ticket=++request;
+   try {
+    const {stageResult,dealResult}=await load();
+    if(cancelled||ticket!==request)return;
+    if(stageResult.error||dealResult.error){setFailed(true);return;}
+    const deal=dealResult.data?.[0];
+    setStages((stageResult.data??[]).filter(s=>s.pipeline_id===deal?.pipeline_id));
+    setStageId(deal?.stage_id??"");setReviewedAt(deal?.stage_reviewed_at??null);setFailed(false);setNow(Date.now());
+   }catch{if(!cancelled&&ticket===request)setFailed(true);}
+   finally{if(!cancelled&&ticket===request)setLoading(false);}
+  };
+  const refresh=()=>{if(document.visibilityState==="visible")void sync();};
+  void sync();
+  const channel=supabase.channel("chat-stage-"+conversationId).on("postgres_changes",{event:"*",schema:"public",table:"deals",filter:"conversation_id=eq."+conversationId},refresh).subscribe();
+  const timer=window.setInterval(()=>{setNow(Date.now());refresh();},60000);
+  document.addEventListener("visibilitychange",refresh);
+  window.addEventListener("wacrm:sales-stage-changed",refresh);
+  return()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);void supabase.removeChannel(channel);};
+ },[load,supabase,conversationId]);
+ const due=reviewEnabled&&canEdit&&needsStageReview(stages.find(s=>s.id===stageId)?.name,reviewedAt,now);
+ async function changeStage(next:string){
+  if(!next||saving||!canEdit)return;
+  setSaving(true);
+  try {
+   const {error}=await supabase.rpc("set_conversation_stage",{p_conversation_id:conversationId,p_stage_id:next});
+   if(error)throw error;
+   setStageId(next);setReviewedAt(new Date().toISOString());setNow(Date.now());
+   window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
+   toast.success(due?"Estado revisado.":t("saved"));
+  }catch{toast.error(t("saveFailed"));}
+  finally{setSaving(false);}
+ }
+ return <div className="crm-stage-row shrink-0 border-b border-border bg-card px-1.5 py-0.5 sm:px-3 sm:py-2">
+  {due&&<div className="mb-1 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5" role="status"><Clock className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"/><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-foreground">¿En qué estado está el cliente?</p><p className="text-[10px] text-muted-foreground">Seguimiento de 72 h · Solo interno. Elegí una etapa o confirmá la actual.</p></div></div>}
+  <div className="flex items-center gap-2">
+   <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-foreground sm:text-sm"><GitBranch className="size-3.5 text-primary"/><span>Etapa</span></label>
+   {(loading||saving)&&<Loader2 className="size-4 animate-spin" aria-label={t("saving")}/>}
+   <select id={`sales-stage-${conversationId}`} value={stageId} disabled={!canEdit||loading||saving||failed||!stages.length} onChange={e=>void changeStage(e.target.value)} className="crm-compact-action h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:h-9 sm:text-sm">
+    {!stageId&&<option value="" disabled>{loading?t("loading"):t("chooseStage")}</option>}
+    {stages.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+   </select>
+   {due&&<button type="button" disabled={loading||saving||failed||!stageId} onClick={()=>void changeStage(stageId)} className="crm-compact-action shrink-0 rounded-md bg-primary px-2 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50">Confirmar</button>}
+  </div>
+  {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")}</p>}
+ </div>;
 }
