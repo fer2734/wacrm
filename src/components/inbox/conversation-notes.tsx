@@ -139,29 +139,28 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle }: { c
 
   return (
     <section className="shrink-0 border-b border-border bg-card px-1.5 py-0.5 sm:px-3 sm:py-2" aria-label="Notas de seguimiento">
-      <div className="flex items-center justify-between gap-1">
+      <div className="flex items-center gap-2">
         {infoToggle}
-        <button type="button" onClick={() => setMobileExpanded(x => !x)}
-          aria-expanded={mobileExpanded} aria-label="Mostrar u ocultar notas del cliente"
-          className="crm-compact-action flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold text-foreground sm:pointer-events-none sm:text-xs">
-          <StickyNote className="size-3.5 shrink-0 text-primary" />
-          <span className="sm:hidden">Notas ({notes.length}) {mobileExpanded ? "▴" : "▾"}</span>
-          <span className="hidden sm:inline">Notas de seguimiento</span>
-        </button>
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {notes.length > 1 && (
-            <button type="button" onClick={() => setShowAll(v => !v)}
-              className="text-[11px] font-medium text-primary underline">
-              {showAll ? "Ver menos" : "Ver todas (" + notes.length + ")"}
-            </button>
-          )}
+        <div className="ml-auto flex shrink-0 items-center gap-[10px]">
+          <button type="button" onClick={() => setMobileExpanded(x => !x)}
+            aria-expanded={mobileExpanded || formOpen} aria-label="Mostrar u ocultar notas del cliente"
+            className="crm-compact-action flex items-center gap-1 rounded px-1 text-left text-[11px] font-semibold text-foreground hover:bg-muted sm:text-xs">
+            <StickyNote className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>Notas ({notes.length}) {mobileExpanded || formOpen ? "▴" : "▾"}</span>
+          </button>
           <button type="button" onClick={newNote}
             className="crm-compact-action inline-flex min-h-7 items-center gap-1 rounded-md border border-border px-1.5 text-[11px] font-medium hover:bg-muted sm:text-xs">
             <Plus className="size-3.5" /> Nueva
           </button>
         </div>
       </div>
-      <div className={mobileExpanded || formOpen ? "block" : "hidden sm:block"}>
+      <div className={mobileExpanded || formOpen ? "block" : "hidden"}>
+      {notes.length > 1 && (
+        <button type="button" onClick={() => setShowAll(v => !v)}
+          className="my-1 text-[11px] font-medium text-primary underline">
+          {showAll ? "Ver menos" : "Ver todas (" + notes.length + ")"}
+        </button>
+      )}
       {loading ? (
         <p className="mt-1 text-xs text-muted-foreground">Cargando notas...</p>
       ) : notes.length === 0 && !formOpen ? (
