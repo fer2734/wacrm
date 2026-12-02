@@ -1,4 +1,5 @@
 import { openingVehicle } from "./valle-sales";
+import { salesAside, salesVehicleChoice, validateSalesAnswer } from "./sales-reply-guard";
 /**
  * Flow runner.
  *
@@ -1115,11 +1116,44 @@ async function handleReplyForActiveRun(
   });
 
   if ((flow.trigger_config as Record<string, unknown>).sales_intake === true &&
-      message.kind === "text" && (!message.text.trim() || /(?:asesor|vendedor|persona|humano|llama|no entiendo)/i.test(message.text))) {
+      message.kind === "text" && (!message.text.trim() || /\b(?:asesor|vendedor|humano|no entiendo|hablar con (?:una )?persona|ll[aá]mame|ll[aá]menme)\b/i.test(message.text))) {
     await executeHandoff(db, run, { node_key: "human_request", config: { round_robin: true, note: "Solicitud de atención humana. Datos capturados: " + JSON.stringify(run.vars) } } as unknown as FlowNodeRow);
     return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
   }
   const currentNode = nodes.get(run.current_node_key!)!;
+
+  // Only Valle's commercial intake uses this conservative guard. Other
+  // flows retain their configured matching and fallback behavior.
+  const isSales = (flow.trigger_config as Record<string, unknown>).sales_intake === true;
+  if (isSales) {
+    const raw = message.kind === "text" ? message.text : message.reply_id;
+    const vehicle = salesVehicleChoice(raw);
+    const vehicleNode = [...nodes.values()].find(n => n.node_type === "send_buttons" && n.config.save_var_key === "tipo_vehiculo");
+    const vehicleTarget = vehicle && vehicleNode ? matchReplyId(vehicleNode, vehicle) : null;
+    if (vehicle && vehicleNode && vehicleTarget && nodes.has(vehicleTarget) && currentNode.node_key !== vehicleNode.node_key) {
+      const oldVehicle = salesVehicleChoice(String(run.vars.tipo_vehiculo ?? ""));
+      if (oldVehicle !== vehicle) {
+        const vars = { ...run.vars, tipo_vehiculo: vehicle.toUpperCase() };
+        // A changed category invalidates the old vehicle details, but
+        // financial details and identity are kept until explicitly updated.
+        for (const key of ["marca", "modelo", "anios", "year", "cilindrada", "vehiculo"]) delete (vars as Record<string,unknown>)[key];
+        if (!(await claimReplyTransition(db, run, vehicleTarget, { vars }))) return lostReplyRace(db, run, currentNode.node_key);
+        run.vars = vars;
+        const outcome = await advanceFromNodeKey(db, run, vehicleTarget, nodes);
+        return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
+      }
+      return repromptSalesAnswer(db, run, currentNode, nodes);
+    }
+    if (message.kind === "text") {
+      const aside = salesAside(message.text);
+      if (aside) return repromptSalesAnswer(db, run, currentNode, nodes, aside.message);
+      if (currentNode.node_type === "collect_input") {
+        const cfg = currentNode.config as unknown as CollectInputNodeConfig;
+        const check = validateSalesAnswer(cfg.var_key, message.text);
+        if (check.kind === "clarify") return repromptSalesAnswer(db, run, currentNode, nodes, check.message);
+      }
+    }
+  }
 
   // Two ways a reply can advance:
   //   1. Interactive button/list tap on a send_buttons/send_list node.
@@ -1171,6 +1205,7 @@ async function handleReplyForActiveRun(
       typeof picked === "string" && picked.trim() !== ""
       ? { vars: { ...run.vars, [captureKey]: picked.trim().slice(0, 120) } }
       : undefined;
+    if (isSales && capture && captureKey === "tiene_capital" && String(capture.vars.tiene_capital).trim().toLowerCase() === "no") delete (capture.vars as Record<string,unknown>).capital;
     if (!(await claimReplyTransition(db, run, matched, capture))) {
       return lostReplyRace(db, run, currentNode.node_key);
     }
@@ -1270,6 +1305,26 @@ async function handleReplyForActiveRun(
     return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
   }
   return { consumed: true, flow_run_id: run.id, outcome: "completed" };
+}
+
+
+/** Clarifications do not consume a fallback attempt or move the survey.
+ * The normal node sender persists the fresh prompt for the idle worker.
+ */
+async function repromptSalesAnswer(
+  db: AdminClient, run: FlowRunRow, node: FlowNodeRow,
+  nodes: Map<string, FlowNodeRow>, explanation?: string,
+): Promise<DispatchInboundResult> {
+  if (!(await claimReplyTransition(db, run, node.node_key))) return lostReplyRace(db, run, node.node_key);
+  try {
+    if (explanation && run.contact_id && run.conversation_id) {
+      await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:explanation});
+    }
+    await advanceFromNodeKey(db, run, node.node_key, nodes);
+  } catch (err) {
+    await logEvent(db,run.id,"error",node.node_key,{reason:"sales_clarification_failed",detail:err instanceof Error?err.message:String(err)});
+  }
+  return { consumed:true,flow_run_id:run.id,outcome:"fallback_fired" };
 }
 
 async function claimFallbackTransition(
@@ -1375,7 +1430,7 @@ async function startNewRun(
 
   // Run the advance loop starting from the entry node.
   if ((flow.trigger_config as Record<string, unknown>).sales_intake === true && input.message.kind === "text" &&
-      (!input.message.text.trim() || /(?:asesor|vendedor|persona|humano|llama|no entiendo)/i.test(input.message.text))) {
+      (!input.message.text.trim() || /\b(?:asesor|vendedor|humano|no entiendo|hablar con (?:una )?persona|ll[aá]mame|ll[aá]menme)\b/i.test(input.message.text))) {
     await executeHandoff(db, run, { node_key: "human_request", config: { round_robin: true, note: "Solicitud inicial de atención humana. Mensaje: " + input.message.text } } as unknown as FlowNodeRow);
     return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
   }
