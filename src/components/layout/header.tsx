@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
-import { LogOut, Menu, Settings as SettingsIcon, User } from "lucide-react";
+import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon, User } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -42,11 +42,13 @@ interface HeaderProps {
   /** Wired to the shell's drawer state. Used only on mobile — the
    *  hamburger button is hidden on lg+. */
   onOpenSidebar?: () => void;
+  desktopSidebarOpen?: boolean;
+  onToggleDesktopSidebar?: () => void;
 }
 
 import { useTranslations } from "next-intl";
 
-export function Header({ onOpenSidebar }: HeaderProps) {
+export function Header({ onOpenSidebar, desktopSidebarOpen = true, onToggleDesktopSidebar }: HeaderProps) {
   const t = useTranslations("Header");
   const pathname = usePathname();
   const { profile, signOut } = useAuth();
@@ -69,6 +71,7 @@ export function Header({ onOpenSidebar }: HeaderProps) {
         >
           <Menu className="h-5 w-5" />
         </button>
+        {onToggleDesktopSidebar && <button type="button" onClick={onToggleDesktopSidebar} aria-expanded={desktopSidebarOpen} aria-label={desktopSidebarOpen ? "Ocultar menú lateral" : "Mostrar menú lateral"} title={desktopSidebarOpen ? "Ocultar menú lateral" : "Mostrar menú lateral"} className="hidden size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:flex">{desktopSidebarOpen ? <PanelLeftClose className="size-5"/> : <PanelLeftOpen className="size-5"/>}</button>}
         <h1 className="truncate text-base font-semibold text-foreground sm:text-lg">
           {pathname.startsWith("/seguimiento") ? "Seguimiento comercial" : t(titleKey as string)}
         </h1>
