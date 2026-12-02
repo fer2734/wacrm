@@ -453,7 +453,9 @@ export function MessageComposer({
 
   const handlePicked = useCallback(
     (kind: "image" | "video" | "document", file: File | undefined) => {
-      if (file) void stageUpload(kind, file);
+      if (!file) return;
+      if (file.type.startsWith("audio/") || /\.(?:mp3|ogg|oga|opus|wav|m4a|aac|flac|amr|wma)$/i.test(file.name)) { toast.error("Para enviar un audio, usá el micrófono."); return; }
+      void stageUpload(kind, file);
     },
     [stageUpload],
   );
@@ -579,7 +581,7 @@ export function MessageComposer({
   return (
     <div className="crm-composer border-t border-border bg-card p-1.5 sm:p-3">
       {onAddNote && <div className="mb-1 flex gap-1 text-xs sm:mb-2"><button type="button" disabled={recording||busy||noteAudioSaving} onClick={()=>setNoteMode(false)} className={cn("rounded-md px-2 py-1 sm:px-3 sm:py-1.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" disabled={recording||busy||!!draft} onClick={()=>setNoteMode(true)} className={cn("rounded-md px-2 py-1 sm:px-3 sm:py-1.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
-      {noteMode ? <div className="space-y-1">{recording?<div className="flex items-center gap-2"><span className="flex-1 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:null}<div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={2} placeholder="Escribí una nota" className="min-w-0 flex-1 resize-none rounded-xl border border-amber-400 bg-amber-50 p-2 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><div className="flex shrink-0 items-center gap-1.5"><Button type="button" variant="outline" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||recording||!!noteAudio||noteAudioSaving} onClick={()=>void startRecording()} aria-label="Grabar audio de nota" title="Grabar audio de nota"><Mic className="size-5"/></Button><Button type="button" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||noteSaving||!noteText.trim()} onClick={()=>void saveNote()} aria-label="Guardar nota" title="Guardar nota"><Send className="size-5"/></Button></div></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
+      {noteMode ? <div className="space-y-1">{recording?<div className="flex items-center gap-2"><span className="flex-1 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:null}<div className="flex items-end gap-2"><textarea aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={1} placeholder="Escribí una nota" className="min-w-0 flex-1 resize-none min-h-[36px] rounded-xl border border-amber-400 bg-amber-50 px-2 py-1.5 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><div className="flex shrink-0 items-center gap-1.5"><Button type="button" variant="outline" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||recording||!!noteAudio||noteAudioSaving} onClick={()=>void startRecording()} aria-label="Grabar audio de nota" title="Grabar audio de nota"><Mic className="size-5"/></Button><Button type="button" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||noteSaving||!noteText.trim()} onClick={()=>void saveNote()} aria-label="Guardar nota" title="Guardar nota"><Send className="size-5"/></Button></div></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -672,7 +674,7 @@ export function MessageComposer({
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-1 sm:items-end sm:gap-2">
+        <div className="flex min-w-0 items-end gap-1 sm:gap-2">
           <textarea
             ref={textareaRef}
             value={text}
@@ -697,7 +699,7 @@ export function MessageComposer({
             )}
           />
 
-          <div className="order-2 ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+          <div className="order-2 ml-auto flex shrink-0 items-center gap-1">
           <DropdownMenu>
             <DropdownMenuTrigger
               disabled={inputsDisabled || busy}
@@ -708,7 +710,8 @@ export function MessageComposer({
                     ? undefined
                     : t("attachMedia")
               }
-              className="inline-flex h-8 w-8 shrink-0 sm:h-9 sm:w-9 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              aria-label="Adjuntar archivos y más opciones"
+              className="crm-compact-action inline-flex h-8 w-8 shrink-0 sm:h-9 sm:w-9 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -716,7 +719,7 @@ export function MessageComposer({
                 <Paperclip className="h-4 w-4" />
               )}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="border-border bg-popover">
+            <DropdownMenuContent align="end" side="top" className="border-border bg-popover">
               <DropdownMenuItem onClick={() => imageInputRef.current?.click()}>
                 <ImageIcon className="mr-2 h-4 w-4" />
                 {t("photo")}
