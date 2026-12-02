@@ -24,8 +24,9 @@ const labels: Array<[string, string]> = [
   ["initial_message", "Mensaje inicial"],
 ];
 
-export function BotIntakeSummary({ conversationId }: { conversationId: string }) {
+export function BotIntakeSummary({ conversationId, contactId }: { conversationId: string; contactId?: string }) {
   const [vars, setVars] = useState<SummaryFields | null>(null);
+  const [salesInfo, setSalesInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
@@ -34,16 +35,19 @@ export function BotIntakeSummary({ conversationId }: { conversationId: string })
     const load = async () => {
       setLoading(true);
       setError(false);
-      const { data, error: fetchError } = await createClient()
-        .rpc("get_conversation_intake_summary", { p_conversation_id: conversationId });
+      const db = createClient();
+      const [{data,error:fetchError}, infoResult] = await Promise.all([db.rpc("get_conversation_intake_summary", { p_conversation_id: conversationId }), contactId ? db.from("contacts").select("sales_info").eq("id",contactId).maybeSingle() : Promise.resolve({data:null})]);
       if (!active) return;
       setError(!!fetchError);
+      setSalesInfo(infoResult.data?.sales_info ?? null);
       setVars(data && typeof data === "object" && !Array.isArray(data) ? data as SummaryFields : {});
       setLoading(false);
     };
     void load();
-    return () => { active = false; };
-  }, [conversationId]);
+    const refresh=()=>void load();
+    window.addEventListener("wacrm:sales-info-changed",refresh);
+    return () => { active = false; window.removeEventListener("wacrm:sales-info-changed",refresh); };
+  }, [conversationId,contactId]);
 
   const rows = labels
     .filter(([key]) => vars?.[key] != null && String(vars[key]).trim().length > 0)
@@ -54,6 +58,7 @@ export function BotIntakeSummary({ conversationId }: { conversationId: string })
       <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-foreground">
         <ClipboardList className="size-4 text-primary" /> Resumen del flujo
       </h3>
+      {salesInfo!==null && <div className="mb-3 rounded-md border border-border bg-muted p-2"><p className="mb-1 text-xs font-semibold">Información comercial actualizada</p><p className="whitespace-pre-wrap break-words text-xs">{salesInfo||"Sin información"}</p></div>}
       {loading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando filtro...</p>
         : error ? <p className="text-xs text-destructive">No se pudo consultar el resumen del bot.</p>
         : rows.length === 0 ? <p className="text-xs text-muted-foreground">No hay respuestas del flujo registradas.</p>
