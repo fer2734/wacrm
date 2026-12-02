@@ -1200,7 +1200,7 @@ export function MessageThread({
         <DialogContent className="max-h-[80dvh] max-w-sm overflow-y-auto p-3 sm:max-w-lg">
           <DialogHeader><DialogTitle>Información del cliente</DialogTitle></DialogHeader>
           <div className="space-y-1 text-sm"><p><strong>Nombre:</strong> {displayName}</p><p><strong>Teléfono:</strong> {localPhoneNumber}</p>{contact.email && <p><strong>Email:</strong> {contact.email}</p>}</div>
-          {summaryExpanded && <BotIntakeSummary key={conversation.id} conversationId={conversation.id} />}
+          {summaryExpanded && <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id} />}
         </DialogContent>
       </Dialog>
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
