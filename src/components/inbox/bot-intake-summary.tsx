@@ -21,7 +21,7 @@ const labels: Array<[string, string]> = [
   ["operacion", "Operación"],
   ["cuota", "Cuota mensual"],
   ["usado", "Usado para entregar"],
-  ["initial_message", "Mensaje inicial"],
+  ["additional_details", "Información complementaria"],
 ];
 
 export function BotIntakeSummary({ conversationId, contactId }: { conversationId: string; contactId?: string }) {
@@ -67,7 +67,7 @@ export function BotIntakeSummary({ conversationId, contactId }: { conversationId
               <dt className="text-xs font-semibold text-muted-foreground">{row.label}</dt>
               <dd className="break-words font-medium text-foreground">{row.value}</dd>
             </div>)}
-          </dl>{rows.every(row=>row.key==="initial_message") && <p className="mt-2 text-xs text-muted-foreground">Todavía no hay respuestas del filtro registradas.</p>}</>}
+          </dl></>}
     </section>
   );
 }
