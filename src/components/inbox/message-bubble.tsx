@@ -399,7 +399,7 @@ export function MessageBubble({
         className={cn(
           // Contrasting message surfaces and borders keep every bubble readable
           // above the patterned chat background in both light and dark themes.
-          "relative rounded-2xl border px-3.5 py-2.5 shadow-sm",
+          "crm-message-bubble relative rounded-xl border px-2 py-1 shadow-sm sm:rounded-2xl sm:px-3.5 sm:py-2.5",
           isAgent
             ? "rounded-br-md border-primary/50 bg-primary text-primary-foreground shadow-primary/10"
             : "rounded-bl-md border-slate-300 bg-white text-slate-950 shadow-slate-900/10 dark:border-slate-500 dark:bg-slate-800 dark:text-slate-50",
@@ -421,7 +421,7 @@ export function MessageBubble({
         />
         <div
           className={cn(
-            "mt-1 flex items-center gap-1",
+            "mt-0.5 flex items-center gap-1 sm:mt-1",
             isAgent ? "justify-end" : "justify-start",
           )}
         >
