@@ -8,7 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import type { ContactNote } from "@/types";
 import { NoteContent } from "./note-content";
 
-export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: string; editSignal?: number }) {
+export function ConversationNotes({ contactId, editSignal = 0, infoToggle }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode }) {
   const { user, accountId } = useAuth();
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [loading, setLoading] = useState(true);
@@ -138,11 +138,12 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
   const formOpen = adding || editingId !== null;
 
   return (
-    <section className="shrink-0 border-b border-border bg-card px-2 py-1.5 sm:px-3 sm:py-2" aria-label="Notas de seguimiento">
-      <div className="flex items-center justify-between gap-2">
+    <section className="shrink-0 border-b border-border bg-card px-1.5 py-0.5 sm:px-3 sm:py-2" aria-label="Notas de seguimiento">
+      <div className="flex items-center justify-between gap-1">
+        {infoToggle}
         <button type="button" onClick={() => setMobileExpanded(x => !x)}
           aria-expanded={mobileExpanded} aria-label="Mostrar u ocultar notas del cliente"
-          className="flex min-w-0 items-center gap-1.5 text-left text-[11px] font-semibold text-foreground sm:pointer-events-none sm:text-xs">
+          className="crm-compact-action flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold text-foreground sm:pointer-events-none sm:text-xs">
           <StickyNote className="size-3.5 shrink-0 text-primary" />
           <span className="sm:hidden">Notas ({notes.length}) {mobileExpanded ? "▴" : "▾"}</span>
           <span className="hidden sm:inline">Notas de seguimiento</span>
@@ -150,12 +151,12 @@ export function ConversationNotes({ contactId, editSignal = 0 }: { contactId: st
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {notes.length > 1 && (
             <button type="button" onClick={() => setShowAll(v => !v)}
-              className="hidden text-[11px] font-medium text-primary underline sm:inline">
+              className="text-[11px] font-medium text-primary underline">
               {showAll ? "Ver menos" : "Ver todas (" + notes.length + ")"}
             </button>
           )}
           <button type="button" onClick={newNote}
-            className="inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] font-medium hover:bg-muted sm:text-xs">
+            className="crm-compact-action inline-flex min-h-7 items-center gap-1 rounded-md border border-border px-1.5 text-[11px] font-medium hover:bg-muted sm:text-xs">
             <Plus className="size-3.5" /> Nueva
           </button>
         </div>
