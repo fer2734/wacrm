@@ -54,15 +54,15 @@ export function BotIntakeSummary({ conversationId, contactId }: { conversationId
     .map(([key, label]) => ({ key, label, value: String(vars?.[key]).replace(/^"|"$/g, "").slice(0, 600) }));
 
   return (
-    <section aria-label="Resumen del filtro del bot" className="shrink-0 border-b border-border bg-card px-3 py-3 sm:px-4">
-      <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-foreground">
+    <section aria-label="Resumen del filtro del bot" className="shrink-0 border-b border-border bg-card px-2 py-1.5 sm:px-4">
+      <h3 className="mb-1 flex items-center gap-1 text-xs font-semibold text-foreground">
         <ClipboardList className="size-4 text-primary" /> Resumen del flujo
       </h3>
       {salesInfo!==null && <div className="mb-3 rounded-md border border-border bg-muted p-2"><p className="mb-1 text-xs font-semibold">Información comercial actualizada</p><p className="whitespace-pre-wrap break-words text-xs">{salesInfo||"Sin información"}</p></div>}
       {loading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando filtro...</p>
         : error ? <p className="text-xs text-destructive">No se pudo consultar el resumen del bot.</p>
         : rows.length === 0 ? <p className="text-xs text-muted-foreground">No hay respuestas del flujo registradas.</p>
-        : <><dl className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-xl border border-border bg-background p-3 text-sm sm:grid-cols-2">
+        : <><dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-md border border-border bg-background p-2 text-xs">
             {rows.map(row => <div key={row.key} className="min-w-0">
               <dt className="text-xs font-semibold text-muted-foreground">{row.label}</dt>
               <dd className="break-words font-medium text-foreground">{row.value}</dd>
