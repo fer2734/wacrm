@@ -586,7 +586,7 @@ export function MessageThread({
       return;
     }
     if (followLatestRef.current) el.scrollTop = el.scrollHeight;
-  }, [messages, conversationId, loading]);
+  }, [messages, conversationId, loading, threadNotes]);
 
   const handleSend = useCallback(
     async (text: string, replyToId?: string) => {
