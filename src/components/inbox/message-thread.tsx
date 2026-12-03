@@ -2,7 +2,6 @@
 const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 
-import {es} from "date-fns/locale";
 import { ConversationStage } from "./conversation-stage";
 import { ConversationNotes } from "./conversation-notes";
 import { BotIntakeSummary } from "./bot-intake-summary";
@@ -40,7 +39,8 @@ import {
   Pencil,
   CalendarPlus,
 } from "lucide-react";
-import { format, isToday, isYesterday, differenceInHours } from "date-fns";
+import { differenceInHours } from "date-fns";
+import {chatDay,chatDateSeparator} from "@/lib/whatsapp-display";
 import { useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -143,19 +143,13 @@ interface MessageThreadProps {
   onToggleContactPanel?: () => void;
 }
 
-function formatDateSeparator(dateStr: string, t: ReturnType<typeof useTranslations>): string {
-  const date = new Date(dateStr);
-  if (isToday(date)) return t("today");
-  if (isYesterday(date)) return t("yesterday");
-  return format(date, "d 'de' MMMM 'de' yyyy", {locale:es});
-}
 
 function groupMessagesByDate(messages: Message[]) {
   const groups: { date: string; messages: Message[] }[] = [];
   let currentDate = "";
 
   for (const msg of messages) {
-    const day = format(new Date(msg.created_at), "yyyy-MM-dd");
+    const day = chatDay(msg.created_at);
     if (day !== currentDate) {
       currentDate = day;
       groups.push({ date: msg.created_at, messages: [msg] });
@@ -1238,7 +1232,7 @@ export function MessageThread({
                 {/* Date separator */}
                 <div className="mb-1.5 flex items-center justify-center sm:mb-4">
                   <span className="rounded-full bg-muted px-3 py-1 text-[10px] font-medium text-muted-foreground">
-                    {formatDateSeparator(group.date, t)}
+                    {chatDateSeparator(group.date)}
                   </span>
                 </div>
                 {/* Messages */}
