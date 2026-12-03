@@ -2,139 +2,178 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import pino from 'pino';
 import QRCode from 'qrcode';
-import { question, advance, config } from './intake.mjs';
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys';
-
-const dir = process.env.DATA_DIR || '/data';
-const secret = process.env.GATEWAY_TOKEN || '';
-const callbackSecret = process.env.LEAD_CALLBACK_SECRET || '';
-const callbackURL = process.env.LEAD_CALLBACK_URL || '';
-if (secret.length < 32 || callbackSecret.length < 32 || !callbackURL) throw Error('Missing gateway secrets');
-const log = pino({ level: 'warn' });
-const sessions = new Map();
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const folder = user => path.join(dir,user);
-const stateFile = user => path.join(folder(user),'intake.json');
-async function persist(s){
- await fs.mkdir(folder(s.userId),{recursive:true,mode:0o700});
- const name=stateFile(s.userId), tmp=name+'.tmp';
- await fs.writeFile(tmp,JSON.stringify({accountId:s.accountId,config:s.config,bots:Object.fromEntries(s.bots),done:[...s.done].slice(-2500)}),{mode:0o600});
- await fs.rename(tmp,name);
+import WA from 'whatsapp-web.js';
+const {Client,LocalAuth,MessageMedia}=WA;
+const dir=process.env.DATA_DIR||'/data', secret=process.env.GATEWAY_TOKEN||'', callbackSecret=process.env.LEAD_CALLBACK_SECRET||'';
+const callbackURL=new URL('/api/private-wa/sync',process.env.LEAD_CALLBACK_URL);
+if(secret.length<32||callbackSecret.length<32)throw Error('Missing private gateway secrets');
+const sessions=new Map(),uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const validChat=id=>typeof id==='string'&&/^[0-9-]+@(c\.us|lid|g\.us)$/.test(id);
+const folder=(account,user)=>path.join(dir,'web-inbox',account,user);
+const key=(account,user)=>account+':'+user;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const date=t=>new Date(Number(t)*1000).toISOString();
+const idOf=o=>o?._serialized||o?.id?._serialized||'';
+function msg(m){return {message_id:idOf(m.id),body:m.body||'',kind:m.type||'chat',from_me:!!m.fromMe,has_media:!!m.hasMedia,sent_at:date(m.timestamp)};}
+async function callback(s,payload){
+ if(!s.phone||s.closed)throw Error('Session unavailable');
+ const raw=JSON.stringify({...payload,accountId:s.account,userId:s.user,linkedNumber:s.phone});
+ const result=await fetch(callbackURL,{method:'POST',headers:{'content-type':'application/json','x-valle-signature':crypto.createHmac('sha256',callbackSecret).update(raw).digest('hex')},body:raw,signal:AbortSignal.timeout(25000)});
+ if(!result.ok)throw Error('Private sync '+result.status);
+ return result.json();
 }
-async function load(userId,accountId,configuration){
- await fs.mkdir(folder(userId),{recursive:true,mode:0o700});
- let obj={};
- try{obj=JSON.parse(await fs.readFile(stateFile(userId),'utf8'));}catch{}
- if(obj.accountId && obj.accountId!==accountId)throw Error('Account mismatch');
- return {userId,accountId,config:configuration||obj.config||{},bots:new Map(Object.entries(obj.bots||{})),
-   done:new Set(obj.done||[]),status:'starting',qr:null,socket:null,pairingReady:false,starting:false,timer:null};
+async function metadata(chat,extra=false){
+ const id=idOf(chat.id),out={chat_id:id,name:chat.name||'',archived:!!chat.archived,unread_count:chat.unreadCount||0};
+ if(id.endsWith('@c.us'))out.phone=id.split('@')[0];
+ if(extra&&!chat.isGroup){
+  try{const contact=await chat.getContact();if(contact?.number&&/^\d{8,18}$/.test(contact.number))out.phone=contact.number;if(!out.name)out.name=contact.name||contact.pushname||'';}catch{}
+  try{out.labels=(await chat.getLabels()).map(l=>({id:String(l.id),name:l.name,color:l.hexColor||l.color}));}catch{}
+  try{out.wa_note=(await chat.getCustomerNote())?.content||null;}catch{}
+ }
+ return out;
 }
-async function callback(s,jid,b){
- const body=JSON.stringify({accountId:s.accountId,userId:s.userId,chatId:jid,
- phone:jid.split('@')[0],name:b.name||'',locality:b.locality||'',
- summary:{vehicle:b.vehicle,brand:b.brand,model:b.model||null,year:b.year||null,cc:b.cc||null,capital:b.capital,
- capitalAmount:b.capitalAmount||null,operation:b.operation,quota:b.quota||null}});
- const hash=crypto.createHmac('sha256',callbackSecret).update(body).digest('hex');
- const res=await fetch(callbackURL,{method:'POST',headers:{'content-type':'application/json','x-valle-signature':hash},
- body,signal:AbortSignal.timeout(12000)});
- if(!res.ok)throw Error('Lead callback failed: '+res.status);
+async function write(s,chat,messages=[],cursor=null,extra=false){
+ const c=await metadata(chat,extra);
+ if(!validChat(c.chat_id))return;
+ const rows=messages.filter(m=>m?.id&&m.timestamp).map(msg).filter(m=>m.message_id);
+ for(let i=0;i<rows.length;i+=50)await callback(s,{action:'batch',chat:c,messages:rows.slice(i,i+50)});
+ if(!rows.length||cursor)await callback(s,{action:'batch',chat:c,messages:[],...(cursor?{cursor}: {})});
 }
-async function inbound(s,msg,type){
- if(type!=='notify'||!msg.message||msg.key?.fromMe)return; // No old message sync.
- const jid=msg.key?.remoteJid||'';
- if(!jid.endsWith('@s.whatsapp.net')||s.done.has(jid))return;
- const m=msg.message;
- const incoming=m.conversation||m.extendedTextMessage?.text||m.ephemeralMessage?.message?.extendedTextMessage?.text||'';
- if(!incoming)return;
- let bot=s.bots.get(jid);
- if(!bot){bot={step:'vehicle',seen:[]};s.bots.set(jid,bot);await persist(s);
- await s.socket.sendMessage(jid,{text:question(s,bot)});return;}
- if(msg.key.id && bot.seen?.includes(msg.key.id))return;
- bot.seen=[...(bot.seen||[]).slice(-20),msg.key.id].filter(Boolean);
- const accepted=advance(s,bot,incoming);
- await persist(s);
- if(!accepted){await s.socket.sendMessage(jid,{text:'Elegí una opción válida, por favor.\n\n'+question(s,bot)});return;}
- if(bot.step==='completed'){
-   await s.socket.sendMessage(jid,{text:config(s).transfer});
-   try{await callback(s,jid,bot);s.done.add(jid);s.bots.delete(jid);await persist(s);}
-   catch{bot.pendingDelivery=true;await persist(s);}
- } else await s.socket.sendMessage(jid,{text:question(s,bot)});
+async function cursors(s){
+ const map=new Map();
+ for(let offset=0;offset<100000;offset+=500){
+ const {rows}=await callback(s,{action:'cursors',offset});
+ for(const row of rows||[])map.set(row.chat_id,row);
+ if(!rows||rows.length<500)break;
+ }
+ return map;
+}
+async function sync(s){
+ if(s.status!=='connected'||s.syncing||s.closed)return;
+ s.syncing=true;s.syncError=false;
+ try{
+  await callback(s,{action:'connected'});
+  const known=await cursors(s);
+  const chats=(await s.client.getChats()).filter(c=>validChat(idOf(c.id))&&!c.isLocked);
+  // First import is bounded. Subsequent imports walk back only to the saved checkpoint.
+  for(const chat of chats){
+   if(s.closed||s.status!=='connected')break;
+   const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
+   if(old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);continue;}
+   let limit=old?.sync_cursor?30:100,messages=await chat.fetchMessages({limit});
+   while(old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
+    limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
+   }
+   const idx=old?.sync_cursor?messages.findIndex(m=>idOf(m.id)===old.sync_cursor):-1;
+   // With a missing checkpoint, store the available recent interval (deduped in DB).
+   const fresh=idx>=0?messages.slice(idx+1):messages;
+   const tail=messages.at(-1);
+   await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
+  }
+ }catch{ s.syncError=true; }finally{s.syncing=false;}
+}
+function queueEvent(s,m){
+ if(s.closed)return;
+ s.events=s.events.then(async()=>{
+ if(s.closed||s.status!=='connected')return;
+ const chat=await m.getChat();if(chat.isLocked||!validChat(idOf(chat.id)))return;
+ await write(s,chat,[m],null,false);
+ }).catch(()=>{s.syncError=true;});
 }
 async function connect(s){
- if(s.starting||s.socket)return;
- s.starting=true;
- const {state,saveCreds}=await useMultiFileAuthState(path.join(folder(s.userId),'auth'));
- const socket=makeWASocket({auth:state,logger:log,syncFullHistory:false,
-   shouldSyncHistoryMessage:()=>false,markOnlineOnConnect:false,browser:['Valle Automotores','Chrome','1.0']});
- s.socket=socket;s.status='pairing';
- socket.ev.on('creds.update',saveCreds);
- socket.ev.on('messages.upsert',({messages,type})=>{
-   for(const msg of messages)void inbound(s,msg,type).catch(()=>{});
+ if(s.client||s.closed)return;
+ s.status='starting';s.qr=null;s.code=null;
+ const client=new Client({authStrategy:new LocalAuth({dataPath:folder(s.account,s.user)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
+ s.client=client;
+ client.on('qr',async qr=>{if(s.closed||s.client!==client)return;s.status='pairing';s.qr=await QRCode.toDataURL(qr,{width:320,margin:2});});
+ client.on('code',code=>{if(s.closed||s.client!==client)return;s.status='pairing';s.code=code;s.qr=null;});
+ client.on('ready',()=>{
+  if(s.closed||s.client!==client)return;
+  s.phone=String(client.info?.wid?.user||'').replace(/\D/g,'');
+  if(!/^\d{8,18}$/.test(s.phone)){s.status='error';return;}
+  s.status='connected';s.qr=null;s.code=null;s.pairPhone=null;void sync(s);
  });
- socket.ev.on('connection.update',async({connection,qr,lastDisconnect})=>{
-  if(qr){s.qr=await QRCode.toDataURL(qr,{width:320,margin:2});s.pairingReady=true;}
-  if(connection==='open'){s.status='connected';s.qr=null;s.starting=false;}
-  if(connection==='close'){
-   s.status='disconnected';s.socket=null;s.qr=null;s.starting=false;
-   if(lastDisconnect?.error?.output?.statusCode!==DisconnectReason.loggedOut){
-    clearTimeout(s.timer);s.timer=setTimeout(()=>connect(s).catch(()=>{}),4000);
-   }
-  }
- });
+ client.on('message_create',m=>queueEvent(s,m));
+ client.on('disconnected',reason=>{if(s.client!==client||s.closed)return;void reconnect(s,reason==='LOGOUT');});
+ client.on('auth_failure',()=>{if(s.client===client&&!s.closed)void reconnect(s,true);});
+ void client.initialize().catch(()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
 }
-function reply(res,status,payload){const value=JSON.stringify(payload);res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(value);}
-function auth(req){const got=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),expected=Buffer.from(secret);return got.length===expected.length&&crypto.timingSafeEqual(got,expected);}
-async function read(req){let value='';for await(const chunk of req){value+=chunk;if(value.length>40000)throw Error('Payload too large');}return value?JSON.parse(value):{};}
+async function reconnect(s,loggedOut){
+ if(s.reconnecting||s.closed)return;s.reconnecting=true;
+ const c=s.client;s.client=null;s.qr=null;s.code=null;s.status='disconnected';
+ try{await c?.destroy();}catch{}
+ s.reconnecting=false;
+ if(!loggedOut&&!s.closed){clearTimeout(s.timer);s.timer=setTimeout(()=>void connect(s),8000);}
+}
+async function start(account,user,pairPhone){
+ const k=key(account,user);
+ let s=sessions.get(k);
+ if(!s){s={account,user,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone,events:Promise.resolve(),syncing:false};sessions.set(k,s);
+ await fs.mkdir(folder(account,user),{recursive:true,mode:0o700});
+ await fs.writeFile(path.join(folder(account,user),'session.json'),JSON.stringify({account,user}),{mode:0o600});
+ }
+ if(pairPhone)s.pairPhone=pairPhone;
+ if(!s.client)await connect(s);
+ return s;
+}
+function response(res,status,payload){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(payload));}
+function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),b=Buffer.from(secret);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
+async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
+const state=s=>({status:s?.status||'not_connected',qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError});
 http.createServer(async(req,res)=>{
- if(req.url==='/health')return reply(res,200,{ok:true});
- if(!auth(req))return reply(res,401,{error:'Unauthorized'});
+ if(req.url==='/health')return response(res,200,{ok:true});
+ if(!auth(req))return response(res,401,{error:'Unauthorized'});
  try{
-  const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/(start|status|pair|logout)$/i);
-  if(!m||!uuid.test(m[1]))return reply(res,404,{error:'Not found'});
-  const [userId,action]=m.slice(1),body=req.method==='POST'?await read(req):{};
-  let s=sessions.get(userId);
-  if((action==='start'||action==='pair')&&req.method==='POST'){
-   if(!uuid.test(body.accountId||''))return reply(res,400,{error:'Invalid account'});
-   if(!s){s=await load(userId,body.accountId,body.config);sessions.set(userId,s);}
-   if(s.accountId!==body.accountId)return reply(res,403,{error:'Wrong account'});
-   if(body.config)s.config=body.config;
-   await persist(s);if(!s.socket)await connect(s);
-  }else if(!s && action==='status')return reply(res,200,{status:'not_connected',qr:null});
-  else if(!s)return reply(res,404,{error:'No session. Primero iniciá la conexión.'});
-  if(action==='pair'&&req.method==='POST'){
-   const phone=String(body.phone||'').replace(/\D/g,'');
-   if(!/^\d{10,15}$/.test(phone))return reply(res,400,{error:'Número internacional inválido'});
-   if(s.status==='connected')return reply(res,409,{error:'Este WhatsApp ya está conectado'});
-   // Pairing code is available after Baileys delivers its first QR.
-   // A code request can be the first action, with no prior QR click.
-   for(let attempt=0;attempt<18 && !s.pairingReady;attempt++)
-     await new Promise(resolve=>setTimeout(resolve,500));
-   if(!s.socket||!s.pairingReady)return reply(res,503,{error:'La sesión todavía se está iniciando. Probá nuevamente en unos segundos.'});
-   const code=await s.socket.requestPairingCode(phone);
-   return reply(res,200,{code,status:s.status});
+ const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/(start|status|pair|logout|send|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
+ if(!m||!uuid.test(m[1])||!uuid.test(account||''))return response(res,404,{error:'Not found'});
+ const [,user,action]=m,k=key(account,user);let s=sessions.get(k);
+ if(action==='status'&&req.method==='GET')return response(res,200,state(s));
+ if(req.method!=='POST')return response(res,405,{error:'Method not allowed'});
+ const body=await read(req);
+ if(body.accountId!==account)return response(res,403,{error:'Wrong account'});
+ if(action==='start'||action==='pair'){
+  const phone=String(body.phone||'').replace(/\D/g,'');
+  if(action==='pair'&&!/^\d{10,15}$/.test(phone))return response(res,400,{error:'Número inválido'});
+  s=await start(account,user,action==='pair'?phone:null);
+  if(action==='pair'&&s.status!=='connected'){
+   // Existing QR session can switch to code once the browser is ready.
+   if(s.qr&&s.client){try{s.code=await s.client.requestPairingCode(phone);s.qr=null;}catch{}}
+   for(let i=0;i<30&&!s.code&&s.status!=='connected';i++)await sleep(500);
   }
-  if(action==='logout'&&req.method==='POST'){
-   clearTimeout(s.timer);await s.socket?.logout().catch(()=>{});
-   sessions.delete(userId);await fs.rm(folder(userId),{recursive:true,force:true});
-   return reply(res,200,{status:'disconnected'});
-  }
-  if(action==='status'&&req.method==='GET'||action==='start'&&req.method==='POST')
-   return reply(res,200,{status:s.status,qr:s.qr,userId});
-  return reply(res,405,{error:'Method not allowed'});
- }catch(e){log.warn({error:e.message},'Gateway request');return reply(res,500,{error:'Gateway operation failed'});}
+  return response(res,200,state(s));
+ }
+ if(action==='logout'){
+  if(s){s.closed=true;clearTimeout(s.timer);sessions.delete(k);try{await s.client?.logout();}catch{try{await s.client?.destroy();}catch{}}await fs.rm(folder(account,user),{recursive:true,force:true});}
+  return response(res,200,{status:'disconnected'});
+ }
+ if(!s||s.status!=='connected'||!s.client||body.linkedNumber!==s.phone)return response(res,409,{error:'WhatsApp no conectado o número distinto'});
+ if(action==='sync'){void sync(s);return response(res,200,state(s));}
+ if(!validChat(body.chatId))return response(res,400,{error:'Chat inválido'});
+ const chat=await s.client.getChatById(body.chatId);
+ if(!chat||chat.isLocked)return response(res,404,{error:'Chat no disponible'});
+ if(action==='archive'){await (body.archived?chat.archive():chat.unarchive());await write(s,chat,[],null,true);return response(res,200,{ok:true});}
+ if(action==='read'){await chat.sendSeen();await write(s,chat,[],null,false);return response(res,200,{ok:true});}
+ if(action==='send'){
+  let sent;
+  if(body.media){
+   const mime=String(body.media.mime||''),data=String(body.media.data||'');
+   if(!/^(image\/(jpeg|png|webp)|video\/(mp4|webm)|audio\/(ogg|webm|mp4|mpeg|wav)|application\/pdf)$/.test(mime)||data.length>22_000_000)return response(res,400,{error:'Formato no admitido'});
+   if(mime.startsWith('audio/')&&!body.media.voice)return response(res,400,{error:'Usá el micrófono'});
+   sent=await chat.sendMessage(new MessageMedia(mime,data,String(body.media.name||'archivo').slice(0,120)),{sendAudioAsVoice:!!body.media.voice,caption:String(body.text||'').slice(0,1000)});
+  }else{const text=String(body.text||'').trim().slice(0,20000);if(!text)return response(res,400,{error:'Mensaje vacío'});sent=await chat.sendMessage(text);}
+  if(sent)await write(s,chat,[sent]);return response(res,200,{ok:true});
+ }
+ if(action==='media'){
+  const message=await s.client.getMessageById(String(body.messageId||''));
+  if(!message||idOf((await message.getChat()).id)!==body.chatId||!message.hasMedia)return response(res,404,{error:'Archivo no disponible'});
+  const media=await message.downloadMedia();if(!media?.data)return response(res,404,{error:'Archivo no disponible'});
+  const bytes=Buffer.from(media.data,'base64');if(bytes.length>20_000_000)return response(res,413,{error:'Archivo grande'});
+  res.writeHead(200,{'content-type':media.mimetype,'cache-control':'no-store','content-length':bytes.length});return res.end(bytes);
+ }
+ return response(res,405,{error:'Method not allowed'});
+ }catch{return response(res,500,{error:'No se pudo completar la operación privada'});}
 }).listen(Number(process.env.PORT||3001),'0.0.0.0');
-await fs.mkdir(dir,{recursive:true});
-for(const name of await fs.readdir(dir)){
- if(!uuid.test(name))continue;
- try{
-  const obj=JSON.parse(await fs.readFile(stateFile(name),'utf8'));
-  if(!uuid.test(obj.accountId||''))continue;
-  const s=await load(name,obj.accountId);sessions.set(name,s);await connect(s);
- }catch(e){log.warn({error:e.message},'Could not restore session');}
-}
-setInterval(async()=>{
- for(const s of sessions.values())for(const [jid,b] of s.bots)
-  if(b.pendingDelivery){try{await callback(s,jid,b);s.done.add(jid);s.bots.delete(jid);await persist(s);}catch{}}
-},60000).unref();
+const root=path.join(dir,'web-inbox');await fs.mkdir(root,{recursive:true,mode:0o700});
+for(const account of await fs.readdir(root)){if(!uuid.test(account))continue;for(const user of await fs.readdir(path.join(root,account))){if(!uuid.test(user))continue;try{await fs.access(path.join(folder(account,user),'session.json'));await start(account,user,null);}catch{}}}
+setInterval(()=>{for(const s of sessions.values())void sync(s);},120000).unref();
