@@ -361,3 +361,9 @@ html[data-mode="dark"] .wa-stage[data-tone="sky"]{background:#16425b;color:#bae6
 html[data-mode="dark"] .wa-stage[data-tone="orange"]{background:#63371f;color:#fed7aa;}
 html[data-mode="dark"] .wa-stage[data-tone="violet"]{background:#45346a;color:#ddd6fe;}
 .crm-inbox-row,.crm-inbox-row *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+
+.crm-internal-note{background:#fff3cd;color:#674c13;border:1px solid #e8cc79;overflow-wrap:anywhere;}
+.crm-internal-note p{color:inherit;}
+html[data-mode="dark"] .crm-internal-note{background:#473b20;color:#fde6a6;border-color:#66532b;}
+.wa-chat-row{touch-action:pan-y;}
+.wa-chat-row button,.crm-inbox-row button{touch-action:manipulation;}
