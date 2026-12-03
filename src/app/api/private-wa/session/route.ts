@@ -1,52 +1,35 @@
-import { NextResponse } from "next/server";
-import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
-import { supabaseAdmin } from "@/lib/flows/admin-client";
-import { privateWASecrets } from "@/lib/private-wa/secrets";
-
-export const dynamic = "force-dynamic";
-type Command = { action?: "start" | "pair" | "logout"; phone?: string };
-const noCache = { "Cache-Control": "private, no-store, max-age=0" };
-async function proxy(action: "start" | "pair" | "logout" | "status", input: Command = {}) {
-  const ctx = await getCurrentAccount();
-  const { gatewayUrl: host, gatewayToken: token } = privateWASecrets();
-  if (!host || !token) return NextResponse.json({ error: "La conexión privada todavía no está habilitada en el servidor.", configured: false }, { status: 503, headers: noCache });
-  const path = `/session/${ctx.userId}/${action}`;
-  // Both QR and pairing-code actions must create the private session on first use.
-  const requestBody = action === "start" || action === "pair" ? await (async () => {
-    const { data } = await ctx.supabase.from("private_wa_bot_configs").select("config").eq("account_id", ctx.accountId).maybeSingle();
-    return { accountId: ctx.accountId, config: data?.config || {}, ...(action === "pair" ? { phone: input.phone } : {}) };
-  })() : {};
-  let response: Response;
-  try {
-    response = await fetch(new URL(path, host), {
-      method: action === "status" ? "GET" : "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      ...(action !== "status" ? { body: JSON.stringify(requestBody) } : {}),
-      signal: AbortSignal.timeout(12000), cache: "no-store",
-    });
-  } catch {
-    return NextResponse.json({ error: "El servicio privado no está disponible." }, { status: 503, headers: noCache });
-  }
-  const data = (await response.json().catch(() => ({ error: "Respuesta inválida" }))) as Record<string, unknown>;
-  if (response.ok && action !== "status") {
-    const status = action === "logout" ? "disconnected" : action === "start" ? "pairing" : "pairing";
-    const db = supabaseAdmin();
-    await db.from("private_wa_connections").upsert({
-      account_id: ctx.accountId, user_id: ctx.userId, state: status,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "account_id,user_id" });
-  }
-  return NextResponse.json(data, { status: response.status, headers: noCache });
+import {NextResponse} from "next/server";
+import {getCurrentAccount,toErrorResponse} from "@/lib/auth/account";
+import {supabaseAdmin} from "@/lib/flows/admin-client";
+import {privateWASecrets} from "@/lib/private-wa/secrets";
+export const dynamic="force-dynamic";
+const headers={"Cache-Control":"private, no-store, max-age=0"};
+const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
+const actions=["start","pair","logout","send","media","archive","read","sync"];
+async function proxy(action:string,body:Record<string,unknown>={}){
+ const ctx=await getCurrentAccount();
+ const {gatewayUrl:host,gatewayToken:token}=privateWASecrets();
+ if(!host||!token)return reply({error:"Servicio privado no configurado."},503);
+ if(action==="pair"&&!/^\d{10,15}$/.test(String(body.phone||"").replace(/\D/g,"")))return reply({error:"Ingresá el teléfono con código de país."},400);
+ if(action==="send"&&(!body.chatId||(!body.text&&!body.media)))return reply({error:"Mensaje vacío."},400);
+ const url=new URL("/session/"+ctx.userId+"/"+action,host);
+ let response:Response;
+ try{
+  response=await fetch(url,{method:action==="status"?"GET":"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Account-Id":ctx.accountId},...(action==="status"?{}:{body:JSON.stringify({...body,accountId:ctx.accountId,userId:ctx.userId})}),signal:AbortSignal.timeout(action==="media"||action==="send"?60000:30000),cache:"no-store"});
+ }catch{return reply({error:"No se pudo conectar al servicio privado."},503);}
+ if(action==="media"&&response.ok){
+  const type=response.headers.get("content-type")||"application/octet-stream";
+  const allowed=/^(image\/(jpeg|png|webp|gif)|audio\/[a-z0-9.+-]+|video\/(mp4|webm)|application\/pdf)(;|$)/i.test(type);
+  return new Response(response.body,{headers:{...headers,"Content-Type":allowed?type:"application/octet-stream","X-Content-Type-Options":"nosniff","Content-Disposition":allowed?"inline":"attachment"}});
+ }
+ const data=await response.json().catch(()=>({error:"Respuesta inválida"}));
+ if(response.ok&&action==="logout")await supabaseAdmin().from("private_wa_connections").update({state:"disconnected",updated_at:new Date().toISOString()}).eq("user_id",ctx.userId).eq("account_id",ctx.accountId);
+ return reply(data,response.status);
 }
-export async function GET() {
-  try { return await proxy("status"); } catch (err) { return toErrorResponse(err); }
-}
-export async function POST(request: Request) {
-  try {
-    const body = (await request.json().catch(() => null)) as Command | null;
-    if (!body || !["start", "pair", "logout"].includes(String(body.action))) return NextResponse.json({ error: "Acción inválida" }, { status: 400 });
-    if (body.action === "pair" && !/^\d{10,15}$/.test(String(body.phone || "").replace(/\D/g, "")))
-      return NextResponse.json({ error: "Ingresá el número con código de país" }, { status: 400 });
-    return await proxy(body.action!, body);
-  } catch (err) { return toErrorResponse(err); }
-}
+export async function GET(){try{return await proxy("status");}catch(e){return toErrorResponse(e);}}
+export async function POST(req:Request){try{
+ const raw=await req.text();if(raw.length>23_000_000)return reply({error:"Archivo demasiado grande"},413);
+ const body=JSON.parse(raw) as Record<string,unknown>;const action=String(body.action);
+ if(!actions.includes(action))return reply({error:"Acción inválida"},400);
+ return await proxy(action,body);
+}catch(e){return toErrorResponse(e);}}
