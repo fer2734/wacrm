@@ -23,18 +23,19 @@ async function callback(s,payload){
  if(!result.ok)throw Error('Private sync '+result.status);
  return result.json();
 }
-async function metadata(chat,extra=false){
+async function metadata(s,chat,extra=false){
  const id=idOf(chat.id),out={chat_id:id,name:chat.name||'',archived:!!chat.archived,unread_count:chat.unreadCount||0};
  if(id.endsWith('@c.us'))out.phone=id.split('@')[0];
  if(extra&&!chat.isGroup){
-  try{const contact=await chat.getContact();if(contact?.number&&/^\d{8,18}$/.test(contact.number))out.phone=contact.number;if(!out.name)out.name=contact.name||contact.pushname||'';}catch{}
+  try{const contact=await chat.getContact();if(id.endsWith("@c.us")&&contact?.number&&/^\d{8,18}$/.test(contact.number))out.phone=contact.number;if(!out.name)out.name=contact.name||contact.pushname||'';}catch{}
+  if(id.endsWith("@lid")){try{const [mapped]=await s.client.getContactLidAndPhone([id]);const pn=String(mapped?.pn||"").split("@")[0];if(/^\d{8,18}$/.test(pn))out.phone=pn;}catch{}}
   try{out.labels=(await chat.getLabels()).map(l=>({id:String(l.id),name:l.name,color:l.hexColor||l.color}));}catch{}
   try{out.wa_note=(await chat.getCustomerNote())?.content||null;}catch{}
  }
  return out;
 }
 async function write(s,chat,messages=[],cursor=null,extra=false){
- const c=await metadata(chat,extra);
+ const c=await metadata(s,chat,extra);
  if(!validChat(c.chat_id))return;
  const rows=messages.filter(m=>m?.id&&m.timestamp).map(msg).filter(m=>m.message_id);
  for(let i=0;i<rows.length;i+=50)await callback(s,{action:'batch',chat:c,messages:rows.slice(i,i+50)});
@@ -88,9 +89,11 @@ async function connect(s){
  s.client=client;
  client.on('qr',async qr=>{if(s.closed||s.client!==client)return;s.status='pairing';s.qr=await QRCode.toDataURL(qr,{width:320,margin:2});});
  client.on('code',code=>{if(s.closed||s.client!==client)return;s.status='pairing';s.code=code;s.qr=null;});
- client.on('ready',()=>{
+ client.on('ready',async()=>{
   if(s.closed||s.client!==client)return;
-  s.phone=String(client.info?.wid?.user||'').replace(/\D/g,'');
+  const wid=client.info?.wid;let phone=String(wid?.user||'');
+  if(wid?.server==='lid'){try{const [mapped]=await client.getContactLidAndPhone([idOf(wid)]);phone=String(mapped?.pn||'').split('@')[0];}catch{phone='';}}
+  if(s.closed||s.client!==client)return;s.phone=phone.replace(/\D/g,'');
   if(!/^\d{8,18}$/.test(s.phone)){s.status='error';return;}
   s.status='connected';s.qr=null;s.code=null;s.pairPhone=null;void sync(s);
  });
@@ -162,7 +165,7 @@ http.createServer(async(req,res)=>{
    if(mime.startsWith('audio/')&&!body.media.voice)return response(res,400,{error:'Usá el micrófono'});
    sent=await chat.sendMessage(new MessageMedia(mime,data,String(body.media.name||'archivo').slice(0,120)),{sendAudioAsVoice:!!body.media.voice,caption:String(body.text||'').slice(0,1000)});
   }else{const text=String(body.text||'').trim().slice(0,20000);if(!text)return response(res,400,{error:'Mensaje vacío'});sent=await chat.sendMessage(text);}
-  if(sent)await write(s,chat,[sent]);return response(res,200,{ok:true});
+  if(sent){try{await write(s,chat,[sent]);}catch{s.syncError=true;return response(res,200,{ok:true,syncPending:true});}}return response(res,200,{ok:true});
  }
  if(action==='media'){
   const message=await s.client.getMessageById(String(body.messageId||''));
