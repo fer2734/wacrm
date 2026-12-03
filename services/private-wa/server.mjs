@@ -10,15 +10,18 @@ const callbackURL=new URL('/api/private-wa/sync',process.env.LEAD_CALLBACK_URL);
 if(secret.length<32||callbackSecret.length<32)throw Error('Missing private gateway secrets');
 const sessions=new Map(),uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const validChat=id=>typeof id==='string'&&/^[0-9-]+@(c\.us|lid|g\.us)$/.test(id);
-const folder=(account,user)=>path.join(dir,'web-inbox',account,user);
-const key=(account,user)=>account+':'+user;
+const folder=(account,user,inbox)=>inbox===user?path.join(dir,'web-inbox',account,user):path.join(dir,'web-inbox',account,user,'inboxes',inbox);
+const key=(account,user,inbox)=>account+':'+user+':'+inbox;
+const slotFolder=s=>folder(s.account,s.user,s.inbox);
+const authFolder=s=>s.authDir?path.join(slotFolder(s),s.authDir):slotFolder(s);
+async function saveSession(s){await fs.mkdir(slotFolder(s),{recursive:true,mode:0o700});await fs.writeFile(path.join(slotFolder(s),'session.json'),JSON.stringify({account:s.account,user:s.user,inbox:s.inbox,authDir:s.authDir,expectedPhone:s.expectedPhone,pairPhone:s.pairPhone}),{mode:0o600});}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const date=t=>new Date(Number(t)*1000).toISOString();
 const idOf=o=>o?._serialized||o?.id?._serialized||'';
 function msg(m){return {message_id:idOf(m.id),body:m.body||'',kind:m.type||'chat',from_me:!!m.fromMe,has_media:!!m.hasMedia,sent_at:date(m.timestamp)};}
 async function callback(s,payload){
  if(!s.phone||s.closed)throw Error('Session unavailable');
- const raw=JSON.stringify({...payload,accountId:s.account,userId:s.user,linkedNumber:s.phone});
+ const raw=JSON.stringify({...payload,accountId:s.account,userId:s.user,inboxId:s.inbox,linkedNumber:s.phone});
  const result=await fetch(callbackURL,{method:'POST',headers:{'content-type':'application/json','x-valle-signature':crypto.createHmac('sha256',callbackSecret).update(raw).digest('hex')},body:raw,signal:AbortSignal.timeout(25000)});
  if(!result.ok)throw Error('Private sync '+result.status);
  return result.json();
@@ -84,23 +87,26 @@ function queueEvent(s,m){
 }
 async function connect(s){
  if(s.client||s.closed)return;
- s.status='starting';s.qr=null;s.code=null;
- const client=new Client({authStrategy:new LocalAuth({dataPath:folder(s.account,s.user)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
+ s.status='starting';s.qr=null;s.code=null;s.error=null;
+ const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
  s.client=client;
- client.on('qr',async qr=>{if(s.closed||s.client!==client)return;s.status='pairing';s.qr=await QRCode.toDataURL(qr,{width:320,margin:2});});
- client.on('code',code=>{if(s.closed||s.client!==client)return;s.status='pairing';s.code=code;s.qr=null;});
+ client.on('qr',async qr=>{if(s.closed||s.client!==client)return;const image=await QRCode.toDataURL(qr,{width:320,margin:2});if(s.closed||s.client!==client||s.pairPhone)return;s.status='pairing';s.qr=image;});
+ client.on('code',code=>{if(s.closed||s.client!==client||!s.pairPhone)return;s.status='pairing';s.code=code;s.qr=null;});
  client.on('ready',async()=>{
   if(s.closed||s.client!==client)return;
   const wid=client.info?.wid;let phone=String(wid?.user||'');
   if(wid?.server==='lid'){try{const [mapped]=await client.getContactLidAndPhone([idOf(wid)]);phone=String(mapped?.pn||'').split('@')[0];}catch{phone='';}}
   if(s.closed||s.client!==client)return;s.phone=phone.replace(/\D/g,'');
   if(!/^\d{8,18}$/.test(s.phone)){s.status='error';return;}
-  s.status='connected';s.qr=null;s.code=null;s.pairPhone=null;void sync(s);
+  if(s.expectedPhone&&s.expectedPhone!==s.phone){s.status='error';s.error='El número vinculado no corresponde a esta bandeja. Usá su número original o creá otra.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
+  try{await callback(s,{action:'connected'});}catch{if(s.closed||s.client!==client)return;s.status='error';s.error='No se pudo asociar el número. Verificá si ya tiene otra bandeja.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
+  if(s.closed||s.client!==client)return;
+  s.expectedPhone=s.phone;s.status='connected';s.qr=null;s.code=null;s.pairPhone=null;await saveSession(s);void sync(s);
  });
  client.on('message_create',m=>queueEvent(s,m));
  client.on('disconnected',reason=>{if(s.client!==client||s.closed)return;void reconnect(s,reason==='LOGOUT');});
  client.on('auth_failure',()=>{if(s.client===client&&!s.closed)void reconnect(s,true);});
- void client.initialize().catch(()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
+ s.initializing=client.initialize().then(async()=>{if(s.closed||s.client!==client){try{await client.destroy();}catch{}}}).catch(()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
 }
 async function reconnect(s,loggedOut){
  if(s.reconnecting||s.closed)return;s.reconnecting=true;
@@ -109,45 +115,49 @@ async function reconnect(s,loggedOut){
  s.reconnecting=false;
  if(!loggedOut&&!s.closed){clearTimeout(s.timer);s.timer=setTimeout(()=>void connect(s),8000);}
 }
-async function start(account,user,pairPhone){
- const k=key(account,user);
- let s=sessions.get(k);
- if(!s){s={account,user,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone,events:Promise.resolve(),syncing:false};sessions.set(k,s);
- await fs.mkdir(folder(account,user),{recursive:true,mode:0o700});
- await fs.writeFile(path.join(folder(account,user),'session.json'),JSON.stringify({account,user}),{mode:0o600});
- }
- if(pairPhone)s.pairPhone=pairPhone;
- if(!s.client)await connect(s);
+async function stop(s,logout=false){
+ if(!s)return;
+ s.closed=true;clearTimeout(s.timer);const client=s.client;s.client=null;s.qr=null;s.code=null;
+ if(client){try{if(logout&&s.status==='connected')await client.logout();else await client.destroy();}catch{try{await client.destroy();}catch{}}}
+}
+async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
+ const k=key(account,user,inbox),old=sessions.get(k);
+ if(old?.status==='connected')return old;
+ if(old){old.closed=true;clearTimeout(old.timer);void stop(old);}
+ const s={account,user,inbox,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone:pairPhone||null,expectedPhone:expectedPhone||null,authDir:restore?restore.authDir||null:'attempt-'+crypto.randomUUID(),events:Promise.resolve(),syncing:false};
+ sessions.set(k,s);
+ await saveSession(s);
+ if(s.closed||sessions.get(k)!==s)return s;
+ await connect(s);
  return s;
 }
 function response(res,status,payload){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(payload));}
 function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),b=Buffer.from(secret);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
 async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
-const state=s=>({status:s?.status||'not_connected',qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError});
+const state=s=>({status:s?.status||'not_connected',error:s?.error||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError});
 http.createServer(async(req,res)=>{
  if(req.url==='/health')return response(res,200,{ok:true});
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
  try{
- const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/(start|status|pair|logout|send|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
- if(!m||!uuid.test(m[1])||!uuid.test(account||''))return response(res,404,{error:'Not found'});
- const [,user,action]=m,k=key(account,user);let s=sessions.get(k);
+ const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
+ if(!m||!uuid.test(m[1])||!uuid.test(m[2])||!uuid.test(account||''))return response(res,404,{error:'Not found'});
+ const [,user,inbox,action]=m,k=key(account,user,inbox);let s=sessions.get(k);
  if(action==='status'&&req.method==='GET')return response(res,200,state(s));
  if(req.method!=='POST')return response(res,405,{error:'Method not allowed'});
  const body=await read(req);
- if(body.accountId!==account)return response(res,403,{error:'Wrong account'});
+ if(body.accountId!==account||body.inboxId!==inbox)return response(res,403,{error:'Wrong account'});
  if(action==='start'||action==='pair'){
   const phone=String(body.phone||'').replace(/\D/g,'');
   if(action==='pair'&&!/^\d{10,15}$/.test(phone))return response(res,400,{error:'Número inválido'});
-  s=await start(account,user,action==='pair'?phone:null);
-  if(action==='pair'&&s.status!=='connected'){
-   // Existing QR session can switch to code once the browser is ready.
-   if(s.qr&&s.client){try{s.code=await s.client.requestPairingCode(phone);s.qr=null;}catch{}}
-   for(let i=0;i<30&&!s.code&&s.status!=='connected';i++)await sleep(500);
-  }
+  if(s?.status==='connected')return response(res,200,state(s));
+  if(action==='pair'&&body.expectedPhone&&body.expectedPhone!==phone)return response(res,409,{error:'Usá el número original de esta bandeja'});
+  s=await start(account,user,inbox,action==='pair'?phone:null,body.expectedPhone);
   return response(res,200,state(s));
  }
  if(action==='logout'){
-  if(s){s.closed=true;clearTimeout(s.timer);sessions.delete(k);try{await s.client?.logout();}catch{try{await s.client?.destroy();}catch{}}await fs.rm(folder(account,user),{recursive:true,force:true});}
+  if(s){sessions.delete(k);await stop(s,true);}
+  // Never delete the inbox, messages, notes or other sessions. Remove only this session's restore marker.
+  await fs.rm(path.join(folder(account,user,inbox),'session.json'),{force:true});
   return response(res,200,{status:'disconnected'});
  }
  if(!s||s.status!=='connected'||!s.client||body.linkedNumber!==s.phone)return response(res,409,{error:'WhatsApp no conectado o número distinto'});
@@ -178,5 +188,13 @@ http.createServer(async(req,res)=>{
  }catch{return response(res,500,{error:'No se pudo completar la operación privada'});}
 }).listen(Number(process.env.PORT||3001),'0.0.0.0');
 const root=path.join(dir,'web-inbox');await fs.mkdir(root,{recursive:true,mode:0o700});
-for(const account of await fs.readdir(root)){if(!uuid.test(account))continue;for(const user of await fs.readdir(path.join(root,account))){if(!uuid.test(user))continue;try{await fs.access(path.join(folder(account,user),'session.json'));await start(account,user,null);}catch{}}}
+async function restoreSlot(account,user,inbox){
+ try{
+  const saved=JSON.parse(await fs.readFile(path.join(folder(account,user,inbox),'session.json'),'utf8'));
+  if(saved.authDir&&!/^attempt-[a-f0-9-]{36}$/i.test(saved.authDir))return;
+  // Restore established sessions only; unfinished QR/code requests are never revived after restart.
+  if(saved.expectedPhone)await start(account,user,inbox,null,saved.expectedPhone,saved);
+ }catch{}
+}
+for(const account of await fs.readdir(root)){if(!uuid.test(account))continue;for(const user of await fs.readdir(path.join(root,account))){if(!uuid.test(user))continue;await restoreSlot(account,user,user);try{for(const inbox of await fs.readdir(path.join(root,account,user,'inboxes'))){if(uuid.test(inbox))await restoreSlot(account,user,inbox);}}catch{}}}
 setInterval(()=>{for(const s of sessions.values())void sync(s);},120000).unref();
