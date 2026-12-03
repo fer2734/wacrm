@@ -17,14 +17,18 @@ export async function POST(req:Request){
  if(a.length!==b.length||!timingSafeEqual(a,b))return reply({error:"Unauthorized"},401);
  try {
  const v=JSON.parse(raw);
- if(!uuid(v.accountId)||!uuid(v.userId)||!/^\d{8,18}$/.test(v.linkedNumber||""))return reply({error:"Invalid identity"},400);
+ if(!uuid(v.accountId)||!uuid(v.userId)||!uuid(v.inboxId)||!/^\d{8,18}$/.test(v.linkedNumber||""))return reply({error:"Invalid identity"},400);
  const db=supabaseAdmin(),scope={account_id:v.accountId,user_id:v.userId,linked_number:v.linkedNumber};
  const {data:profile,error:pe}=await db.from("profiles").select("account_id").eq("user_id",v.userId).maybeSingle();
  if(pe||profile?.account_id!==v.accountId)return reply({error:"Forbidden"},403);
+ const {data:inbox,error:ie}=await db.from("private_wa_inboxes").select("linked_number").eq("id",v.inboxId).eq("account_id",v.accountId).eq("user_id",v.userId).maybeSingle();
+ if(ie||!inbox)return reply({error:"Unknown inbox"},403);
  if(v.action==="connected"){
-  const {error}=await db.from("private_wa_connections").upsert({account_id:v.accountId,user_id:v.userId,phone:v.linkedNumber,state:"connected",updated_at:new Date().toISOString()},{onConflict:"account_id,user_id"});
-  return error?reply({error:"Database unavailable"},500):reply({ok:true});
+  if(inbox.linked_number&&inbox.linked_number!==v.linkedNumber)return reply({error:"Wrong number for inbox"},409);
+  const {data:bound,error}=await db.from("private_wa_inboxes").update({linked_number:v.linkedNumber}).eq("id",v.inboxId).eq("account_id",v.accountId).eq("user_id",v.userId).or("linked_number.is.null,linked_number.eq."+v.linkedNumber).select("id").maybeSingle();
+  return error||!bound?reply({error:"Number already linked or different number"},409):reply({ok:true});
  }
+ if(inbox.linked_number!==v.linkedNumber)return reply({error:"Wrong number"},403);
  if(v.action==="cursors"){
   const {data,error}=await db.from("private_wa_chats").select("chat_id,sync_cursor,sync_cursor_at").match(scope).order("chat_id").range(Math.max(0,Number(v.offset)||0),Math.max(0,Number(v.offset)||0)+499);
   return error?reply({error:"Database unavailable"},500):reply({rows:data});
