@@ -1,0 +1,55 @@
+import {createHmac,timingSafeEqual} from "node:crypto";
+import {NextResponse} from "next/server";
+import {supabaseAdmin} from "@/lib/flows/admin-client";
+import {privateWASecrets} from "@/lib/private-wa/secrets";
+export const dynamic="force-dynamic";
+const headers={"Cache-Control":"private, no-store"};
+const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
+const uuid=(x:unknown)=>typeof x==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x);
+const str=(x:unknown,n=1000)=>typeof x==="string"?x.slice(0,n):"";
+const chatId=(x:unknown)=>typeof x==="string"&&/^[0-9-]+@(c\.us|lid|g\.us)$/.test(x)&&x.length<100;
+const date=(x:unknown)=>typeof x==="string"&&Number.isFinite(Date.parse(x))?new Date(x).toISOString():null;
+export async function POST(req:Request){
+ const secret=privateWASecrets().callbackSecret;
+ if(secret.length<32)return reply({error:"Not configured"},503);
+ const raw=await req.text();if(raw.length>2_000_000)return reply({error:"Too large"},413);
+ const a=Buffer.from(req.headers.get("x-valle-signature")||""),b=Buffer.from(createHmac("sha256",secret).update(raw).digest("hex"));
+ if(a.length!==b.length||!timingSafeEqual(a,b))return reply({error:"Unauthorized"},401);
+ try {
+ const v=JSON.parse(raw);
+ if(!uuid(v.accountId)||!uuid(v.userId)||!/^\d{8,18}$/.test(v.linkedNumber||""))return reply({error:"Invalid identity"},400);
+ const db=supabaseAdmin(),scope={account_id:v.accountId,user_id:v.userId,linked_number:v.linkedNumber};
+ const {data:profile,error:pe}=await db.from("profiles").select("account_id").eq("user_id",v.userId).maybeSingle();
+ if(pe||profile?.account_id!==v.accountId)return reply({error:"Forbidden"},403);
+ if(v.action==="connected"){
+  const {error}=await db.from("private_wa_connections").upsert({account_id:v.accountId,user_id:v.userId,phone:v.linkedNumber,state:"connected",updated_at:new Date().toISOString()},{onConflict:"account_id,user_id"});
+  return error?reply({error:"Database unavailable"},500):reply({ok:true});
+ }
+ if(v.action==="cursors"){
+  const {data,error}=await db.from("private_wa_chats").select("chat_id,sync_cursor,sync_cursor_at").match(scope).order("chat_id").range(Math.max(0,Number(v.offset)||0),Math.max(0,Number(v.offset)||0)+499);
+  return error?reply({error:"Database unavailable"},500):reply({rows:data});
+ }
+ if(v.action!=="batch"||!chatId(v.chat?.chat_id)||!Array.isArray(v.messages)||v.messages.length>100)return reply({error:"Invalid batch"},400);
+ const c=v.chat;const key={...scope,chat_id:c.chat_id};
+ // Ensure the chat exists without replacing local aliases, stages or notes.
+ const patch:Record<string,unknown>={...key};
+ if(typeof c.name==="string")patch.name=str(c.name,200);
+ if(typeof c.phone==="string"&&/^\d{8,18}$/.test(c.phone))patch.phone=c.phone;
+ if(typeof c.archived==="boolean")patch.archived=c.archived;
+ if(Number.isInteger(c.unread_count))patch.unread_count=Math.max(0,c.unread_count);
+ if(Array.isArray(c.labels))patch.labels=c.labels.slice(0,100).map((l:Record<string,unknown>)=>({id:str(l.id,80),name:str(l.name,120),color:/^#[0-9a-f]{6}$/i.test(String(l.color))?l.color:null}));
+ if(c.wa_note===null||typeof c.wa_note==="string")patch.wa_note=c.wa_note===null?null:str(c.wa_note,10000);
+ const {error:ce}=await db.from("private_wa_chats").upsert(patch,{onConflict:"account_id,user_id,linked_number,chat_id"});
+ if(ce)return reply({error:"Chat write failed"},500);
+ const rows=v.messages.filter((m:Record<string,unknown>)=>str(m.message_id,250)&&date(m.sent_at)).map((m:Record<string,unknown>)=>({...key,message_id:str(m.message_id,250),from_me:m.from_me===true,body:str(m.body,20000),kind:str(m.kind,40)||"chat",has_media:m.has_media===true,sent_at:date(m.sent_at)}));
+ if(rows.length!==v.messages.length)return reply({error:"Invalid messages"},400);
+ if(rows.length){const {error}=await db.from("private_wa_messages").upsert(rows,{onConflict:"account_id,user_id,linked_number,chat_id,message_id",ignoreDuplicates:true});if(error)return reply({error:"Message write failed"},500);}
+ const {data:latest,error:le}=await db.from("private_wa_messages").select("body,kind,sent_at").match(key).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(1).maybeSingle();
+ if(le)return reply({error:"Message lookup failed"},500);
+ if(latest){const {error}=await db.from("private_wa_chats").update({last_message:latest.body||latest.kind,last_message_at:latest.sent_at}).match(key).or("last_message_at.is.null,last_message_at.lte."+latest.sent_at);if(error)return reply({error:"Chat timestamp failed"},500);}
+ if(v.cursor&&str(v.cursor.id,250)&&date(v.cursor.at)){
+  const {error}=await db.from("private_wa_chats").update({sync_cursor:str(v.cursor.id,250),sync_cursor_at:date(v.cursor.at)}).match(key).or("sync_cursor_at.is.null,sync_cursor_at.lte."+date(v.cursor.at));if(error)return reply({error:"Cursor write failed"},500);
+ }
+ return reply({ok:true});
+ }catch{return reply({error:"Sync failed"},500);}
+}
