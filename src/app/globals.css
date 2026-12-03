@@ -314,3 +314,50 @@ html { font-size: var(--crm-desktop-font, 16px); }
 .crm-thread > .crm-conversation-toolbar ~ .crm-conversation-toolbar {
   display: none !important;
 }
+
+/* WhatsApp private: scoped palette, preserving the shared CRM theme. */
+.wa-private {
+ --background: #f0f2f5; --foreground: #111b21; --card: #ffffff; --card-foreground: #111b21;
+ --muted: #f0f2f5; --muted-foreground: #54656f; --border: #e5e9eb; --input: #d6dfe2;
+ --primary: #008069; --primary-foreground: #ffffff; --ring: #008069;
+ --popover:#ffffff; --popover-foreground:#111b21;
+ --wa-history:#efeae2; --wa-out:#d9fdd3; --wa-in:#ffffff; --wa-selected:#e9f5ef; --wa-day:#f7f7f3;
+ background:var(--background);color:var(--foreground);
+ scrollbar-color:#a6b9b1 transparent;
+ -webkit-user-select:none;user-select:none;
+}
+.dark .wa-private {
+ --background:#0b141a; --foreground:#e9edef; --card:#111b21; --card-foreground:#e9edef;
+ --muted:#202c33; --muted-foreground:#a6b4bd; --border:#29363d; --input:#35444c;
+ --primary:#00a884; --primary-foreground:#071f19; --ring:#00a884; --popover:#233138;--popover-foreground:#e9edef;
+ --wa-history:#0b141a;--wa-out:#005c4b;--wa-in:#202c33;--wa-selected:#233a36;--wa-day:#182229;
+ scrollbar-color:#425750 transparent;
+}
+.wa-private button,.wa-chat-row,.wa-chat-row * { -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation; }
+.wa-private input,.wa-private textarea,.wa-private .wa-selectable,.wa-private .wa-selectable * { -webkit-user-select:text;user-select:text;-webkit-touch-callout:default; }
+.wa-private .wa-chat-history { background-color:var(--wa-history);background-image:url('/inbox-doodle.svg');background-repeat:repeat; }
+.wa-private .wa-bubble-out {background:var(--wa-out);color:var(--foreground);}
+.wa-private .wa-bubble-in {background:var(--wa-in);color:var(--foreground);}
+.wa-private .wa-day {background:var(--wa-day);color:var(--muted-foreground);}
+.wa-private .wa-selected {background:var(--wa-selected);}
+.wa-private .wa-crm-tag {background:#dbeafe;color:#1e40af;}
+.dark .wa-private .wa-crm-tag {background:#18395b;color:#bfdbfe;}
+.wa-stage {background:#e8ecef;color:#45545d;}
+.wa-stage[data-tone="blue"]{background:#dbeafe;color:#1e40af;}
+.wa-stage[data-tone="cyan"]{background:#cffafe;color:#155e75;}
+.wa-stage[data-tone="green"]{background:#dcfce7;color:#166534;}
+.wa-stage[data-tone="red"]{background:#fee2e2;color:#991b1b;}
+.wa-stage[data-tone="amber"]{background:#fef3c7;color:#92400e;}
+.wa-stage[data-tone="sky"]{background:#e0f2fe;color:#075985;}
+.wa-stage[data-tone="orange"]{background:#ffedd5;color:#9a3412;}
+.wa-stage[data-tone="violet"]{background:#ede9fe;color:#5b21b6;}
+.dark .wa-stage{background:#303c44;color:#c5d1da;}
+.dark .wa-stage[data-tone="blue"]{background:#1e3a5f;color:#bfdbfe;}
+.dark .wa-stage[data-tone="cyan"]{background:#164e63;color:#a5f3fc;}
+.dark .wa-stage[data-tone="green"]{background:#174a36;color:#bbf7d0;}
+.dark .wa-stage[data-tone="red"]{background:#552b2b;color:#fecaca;}
+.dark .wa-stage[data-tone="amber"]{background:#59431c;color:#fde68a;}
+.dark .wa-stage[data-tone="sky"]{background:#16425b;color:#bae6fd;}
+.dark .wa-stage[data-tone="orange"]{background:#63371f;color:#fed7aa;}
+.dark .wa-stage[data-tone="violet"]{background:#45346a;color:#ddd6fe;}
+.crm-inbox-row,.crm-inbox-row *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
