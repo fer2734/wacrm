@@ -4,7 +4,7 @@ import {ContactAliasesProvider} from "@/hooks/use-contact-aliases";
 import {LoadSavedAppearance} from "@/components/settings/saved-appearance";
 import {AgendaAlarmListener} from "@/components/agenda/agenda-alarm-listener";
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -20,6 +20,7 @@ import { BrowserNotificationsListener } from "@/components/notifications/browser
 function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const router = useRouter();
+  const pathname=usePathname();
   const t = useTranslations("DashboardShell");
 
   // Mobile drawer and desktop sidebar have independent visibility.
@@ -61,7 +62,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} desktopSidebarOpen={desktopSidebarOpen} onToggleDesktopSidebar={toggleDesktopSidebar} />
         {/* Thinner horizontal padding on mobile so cards have room to breathe. */}
-        <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        <main className={pathname.startsWith("/private-whatsapp")?"min-h-0 flex-1 overflow-hidden p-0":"min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"}>
           {/* Above every page: writes are being rejected and here's why.
               Renders nothing unless the account/role failed to resolve. */}
           <AccountAccessAlert />
