@@ -16,8 +16,7 @@ import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
-import { es } from "date-fns/locale";
+import {chatListDate,fullChatDate,stageTone} from "@/lib/whatsapp-display";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import {
@@ -628,17 +627,8 @@ function ConversationItem({
     onSelect(conversation);
   }, [onSelect, conversation]);
 
-  const validLastMessageDate = !!conversation.last_message_at &&
-    !Number.isNaN(Date.parse(conversation.last_message_at));
-  const timeAgo = validLastMessageDate
-    ? formatDistanceToNow(new Date(conversation.last_message_at!), {
-        addSuffix: true,
-        locale: es,
-      })
-    : "";
-  const lastMessageDate = validLastMessageDate
-    ? format(new Date(conversation.last_message_at!), "dd/MM/yy HH:mm", { locale: es })
-    : null;
+  const lastMessageDate=chatListDate(conversation.last_message_at);
+  const fullDate=fullChatDate(conversation.last_message_at);
 
   return (
     <button
@@ -650,7 +640,7 @@ function ConversationItem({
       onContextMenu={e => {e.preventDefault();clearPress();consumedRef.current=true;onLongPress(conversation);}}
       aria-label={`Chat de ${displayName}; mantené presionado para ${isArchived ? "desarchivar" : "archivar"}`}
       className={cn(
-        "flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
+        "crm-inbox-row flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
         isActive && "border-l-2 border-primary bg-muted/70"
       )}
     >
@@ -673,11 +663,8 @@ function ConversationItem({
           <span className="truncate text-sm font-medium text-foreground">
             {displayName}
           </span>
-          <span className="shrink-0 text-[10px] text-muted-foreground">{timeAgo}</span>
+          <span className="shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{lastMessageDate}</span>
         </div>
-        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-          Último mensaje: {lastMessageDate ?? "Sin mensajes"}
-        </p>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">
             {conversation.last_message_text || t("noMessagesYet")}
@@ -698,9 +685,9 @@ function ConversationItem({
           </div>
         </div>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
-          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground" title={salesStage?.name ?? "Sin estado de venta"}>
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 wa-stage rounded-full px-2 py-0.5 text-[11px] font-medium" data-tone={stageTone(salesStage?.name ?? "Sin estado")} title={salesStage?.name ?? "Sin estado"}>
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
-            <span className="truncate">{salesStage?.name ?? "Sin estado de venta"}</span>
+            <span className="truncate">{salesStage?.name ?? "Sin estado"}</span>
           </span>
           {reviewDue && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground">Revisar estado</span>}
           {assigneeName && <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-foreground" title={assigneeName}><span className="truncate">{assigneeName}</span></span>}
