@@ -69,15 +69,15 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
  const scroll=useRef<HTMLDivElement>(null),follow=useRef(true),scrollAnchor=useRef<{height:number;top:number}|null>(null),listScroll=useRef<HTMLDivElement>(null),listTop=useRef(0),fileInput=useRef<HTMLInputElement>(null),rec=useRef<MediaRecorder|null>(null),stream=useRef<MediaStream|null>(null);
  const currentChatRef=useRef("");currentChatRef.current=selected;
  const recordTarget=useRef<{chat:string;internal:boolean}|null>(null);
- const commandPending=useRef(false),statusSeq=useRef(0),linkedRef=useRef(inbox.linked_number||"");
+ const commandPending=useRef(false),polling=useRef(false),lastStatus=useRef(""),statusSeq=useRef(0),linkedRef=useRef(inbox.linked_number||"");
  const call=useCallback((action:string,body:Record<string,unknown>={})=>request(action,{...body,inboxId:inbox.id}),[inbox.id]);
  const active=chats.find(c=>c.chat_id===selected),connected=status.status==="connected"&&status.phone===linked;
  const scope=useMemo(()=>({account_id:accountId,user_id:user?.id,linked_number:linked}),[accountId,user?.id,linked]);
- const refreshStatus=useCallback(async()=>{if(commandPending.current)return;const ticket=++statusSeq.current;try{
+ const refreshStatus=useCallback(async()=>{if(commandPending.current||polling.current)return;polling.current=true;const ticket=++statusSeq.current;try{
   const r=await fetch("/api/private-wa/session?inboxId="+encodeURIComponent(inbox.id),{cache:"no-store"});const s=await r.json() as Status;
   if(ticket!==statusSeq.current||commandPending.current)return;
-  if(r.ok){setStatus(s);if(s.phone&&s.status==="connected"&&linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);setLinkOpen(false);void onLinked();}}else setStatus({error:s.error,status:"disconnected"});
- }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus({status:"disconnected",error:"Servicio temporalmente no disponible"});}},[inbox.id,onLinked]);
+  if(r.ok){setStatus(s);if(s.pairPhone)setPhone(p=>p||s.pairPhone||"");if(s.status==="connected"){if(lastStatus.current!=="connected")setLinkOpen(false);if(s.phone&&linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}}lastStatus.current=s.status||"";}else setStatus({error:s.error,status:"disconnected"});
+ }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus({status:"disconnected",error:"Servicio temporalmente no disponible"});}finally{polling.current=false;}},[inbox.id,onLinked]);
  const loadChats=useCallback(async()=>{if(!accountId||!user?.id||!linked)return;const all:Chat[]=[];
  for(let i=0;i<10000;i+=500){const {data,error:e}=await db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,local_note,stage,stage_reviewed_at,archived,unread_count,last_message,last_message_at").match(scope).order("last_message_at",{ascending:false,nullsFirst:false}).order("chat_id").range(i,i+499);if(e)return;all.push(...((data||[]) as Chat[]));if(!data||data.length<500)break;}
  setChats(all);},[db,accountId,user?.id,linked,scope]);
@@ -97,7 +97,7 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
  if(commandPending.current)return;commandPending.current=true;++statusSeq.current;setBusy(true);setError("");
  setStatus(prev=>({...prev,qr:null,code:null,error:undefined,status:a==="logout"?"disconnected":"starting"}));
  try{const res=await call(a,{phone:phone.replace(/\D/g,"")});const s=await res.json() as Status;setStatus(s);
-  if(a==="logout")setLinkOpen(false);
+  if(a==="logout"){setLinkOpen(false);lastStatus.current="disconnected";}
   if(s.phone&&s.status==="connected"){if(linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}setLinkOpen(false);}
  }catch(e){setError(e instanceof Error?e.message:"Error");setStatus({status:"disconnected"});}
  finally{commandPending.current=false;setBusy(false);void refreshStatus();}
@@ -128,7 +128,7 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
  const due=active&&needsStageReview(active.stage,active.stage_reviewed_at,now);
  return <div className="crm-thread flex h-full min-h-0 min-w-0 overflow-hidden rounded-md border border-border bg-card">
  <aside className={(selected?"hidden lg:flex":"flex")+" w-full min-w-0 shrink-0 flex-col lg:w-[300px] lg:border-r border-border"}>
-  <div className="flex items-center gap-2 border-b border-border p-2"><LockKeyhole className="size-4 text-muted-foreground"/><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{inbox.name}</p><p className="text-xs text-muted-foreground">{connected?"Conectado · "+display(linked):"Sin conexión"}{status.syncing?" · Sincronizando…":""}</p></div><button className={actionClass} title="Conexión privada" onClick={()=>setLinkOpen(v=>!v)}><Wifi className="size-4"/></button><button className={actionClass} disabled={!connected} title="Sincronizar novedades" onClick={()=>void call("sync",{linkedNumber:linked}).catch(()=>toast.error("No se pudo sincronizar"))}><RefreshCw className="size-4"/></button></div>
+  <div className="flex items-center gap-2 border-b border-border p-2"><LockKeyhole className="size-4 text-muted-foreground"/><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{inbox.name}</p><p className="text-xs text-muted-foreground">{connected?"Conectado · "+display(linked):"Sin conexión"}{status.syncing?" · Sincronizando…":""}</p></div><button className={actionClass} title={connected?"Opciones de conexión y cerrar sesión":"Vincular WhatsApp"} aria-label={connected?"Opciones de conexión y cerrar sesión":"Vincular WhatsApp"} onClick={()=>setLinkOpen(v=>!v)}><Wifi className="size-4"/></button><button className={actionClass} disabled={!connected} title="Sincronizar novedades" onClick={()=>void call("sync",{linkedNumber:linked}).catch(()=>toast.error("No se pudo sincronizar"))}><RefreshCw className="size-4"/></button></div>
   {(!linked||linkOpen)&&<section className="space-y-2 border-b border-border p-3 text-xs">
   {connected?<><p className="font-semibold">WhatsApp conectado · {display(linked)}</p><button className={button} disabled={busy} onClick={()=>{if(confirm("¿Cerrar sesión? El historial, las etiquetas y las notas guardadas permanecerán en esta bandeja."))void command("logout");}}>Cerrar sesión</button></>:<>
    <p className="font-semibold">Vinculá WhatsApp común o Business</p>
