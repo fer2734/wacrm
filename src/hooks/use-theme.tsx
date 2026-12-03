@@ -109,7 +109,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleMode = useCallback(() => {
-    setMode(mode === "dark" ? "light" : "dark");
+    const next=mode === "dark" ? "light" : "dark";
+    setMode(next);
+    window.dispatchEvent(new CustomEvent("wacrm:mode-selected",{detail:next}));
   }, [mode, setMode]);
 
   // Sync from other tabs — change theme or mode in tab A, tab B
