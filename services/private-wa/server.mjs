@@ -99,6 +99,7 @@ async function connect(s){
   if(s.closed||s.client!==client)return;s.phone=phone.replace(/\D/g,'');
   if(!/^\d{8,18}$/.test(s.phone)){s.status='error';return;}
   if(s.expectedPhone&&s.expectedPhone!==s.phone){s.status='error';s.error='El número vinculado no corresponde a esta bandeja. Usá su número original o creá otra.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
+  s.status='binding';s.qr=null;s.code=null;
   try{await callback(s,{action:'connected'});}catch{if(s.closed||s.client!==client)return;s.status='error';s.error='No se pudo asociar el número. Verificá si ya tiene otra bandeja.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
   if(s.closed||s.client!==client)return;
   s.expectedPhone=s.phone;s.status='connected';s.qr=null;s.code=null;s.pairPhone=null;await saveSession(s);void sync(s);
@@ -110,7 +111,7 @@ async function connect(s){
 }
 async function reconnect(s,loggedOut){
  if(s.reconnecting||s.closed)return;s.reconnecting=true;
- const c=s.client;s.client=null;s.qr=null;s.code=null;s.status='disconnected';
+ const c=s.client;s.client=null;s.qr=null;s.code=null;s.status='disconnected';s.error=loggedOut?'La sesión se cerró. Volvé a vincular el teléfono.':'La conexión se interrumpió. Podés generar un QR o código nuevo.';
  try{await c?.destroy();}catch{}
  s.reconnecting=false;
  if(!loggedOut&&!s.closed){clearTimeout(s.timer);s.timer=setTimeout(()=>void connect(s),8000);}
@@ -122,7 +123,7 @@ async function stop(s,logout=false){
 }
 async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
  const k=key(account,user,inbox),old=sessions.get(k);
- if(old?.status==='connected')return old;
+ if(old?.status==='connected'||old?.status==='binding')return old;
  if(old){old.closed=true;clearTimeout(old.timer);void stop(old);}
  const s={account,user,inbox,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone:pairPhone||null,expectedPhone:expectedPhone||null,authDir:restore?restore.authDir||null:'attempt-'+crypto.randomUUID(),events:Promise.resolve(),syncing:false};
  sessions.set(k,s);
@@ -134,7 +135,7 @@ async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
 function response(res,status,payload){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(payload));}
 function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),b=Buffer.from(secret);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
 async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
-const state=s=>({status:s?.status||'not_connected',error:s?.error||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError});
+const state=s=>({status:s?.status==='binding'?'starting':s?.status||'not_connected',error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError});
 http.createServer(async(req,res)=>{
  if(req.url==='/health')return response(res,200,{ok:true});
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
@@ -149,7 +150,7 @@ http.createServer(async(req,res)=>{
  if(action==='start'||action==='pair'){
   const phone=String(body.phone||'').replace(/\D/g,'');
   if(action==='pair'&&!/^\d{10,15}$/.test(phone))return response(res,400,{error:'Número inválido'});
-  if(s?.status==='connected')return response(res,200,state(s));
+  if(s?.status==='connected'||s?.status==='binding')return response(res,200,state(s));
   if(action==='pair'&&body.expectedPhone&&body.expectedPhone!==phone)return response(res,409,{error:'Usá el número original de esta bandeja'});
   s=await start(account,user,inbox,action==='pair'?phone:null,body.expectedPhone);
   return response(res,200,state(s));
