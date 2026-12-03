@@ -3,6 +3,7 @@ const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 
 import { ConversationStage } from "./conversation-stage";
+import {NoteContent} from "./note-content";
 import { ConversationNotes } from "./conversation-notes";
 import { BotIntakeSummary } from "./bot-intake-summary";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,6 +18,7 @@ import { presenceLabel } from "@/lib/presence";
 import { cn } from "@/lib/utils";
 import type {
   Conversation,
+  ContactNote,
   Message,
   MessageReaction,
   Contact,
@@ -38,9 +40,10 @@ import {
   Copy,
   Pencil,
   CalendarPlus,
+  LockKeyhole,
 } from "lucide-react";
 import { differenceInHours } from "date-fns";
-import {chatDay,chatDateSeparator} from "@/lib/whatsapp-display";
+import {chatDay,chatDateSeparator,chatTime} from "@/lib/whatsapp-display";
 import { useTranslations } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -144,21 +147,12 @@ interface MessageThreadProps {
 }
 
 
-function groupMessagesByDate(messages: Message[]) {
-  const groups: { date: string; messages: Message[] }[] = [];
-  let currentDate = "";
-
-  for (const msg of messages) {
-    const day = chatDay(msg.created_at);
-    if (day !== currentDate) {
-      currentDate = day;
-      groups.push({ date: msg.created_at, messages: [msg] });
-    } else {
-      groups[groups.length - 1].messages.push(msg);
-    }
-  }
-
-  return groups;
+type ThreadItem={kind:"message";date:string;msg:Message}|{kind:"note";date:string;note:ContactNote};
+function groupMessagesByDate(messages:Message[],notes:ContactNote[]){
+ const items:ThreadItem[]=[...messages.map(msg=>({kind:"message" as const,date:msg.created_at,msg})),...notes.map(note=>({kind:"note" as const,date:note.created_at,note}))].sort((a,b)=>Date.parse(a.date)-Date.parse(b.date));
+ const groups:{date:string;items:ThreadItem[]}[]=[];
+ for(const item of items){const last=groups.at(-1);if(!last||chatDay(last.date)!==chatDay(item.date))groups.push({date:item.date,items:[item]});else last.items.push(item);}
+ return groups;
 }
 
 
@@ -201,6 +195,7 @@ export function MessageThread({
   const [nameSaving,setNameSaving]=useState(false);
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
+  const [threadNotes,setThreadNotes]=useState<ContactNote[]>([]);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   useEffect(()=>setSummaryExpanded(false),[conversation?.id]);
   const [agendaOpen, setAgendaOpen] = useState(false);
@@ -997,7 +992,7 @@ export function MessageThread({
   const displayName = displayPhone(aliases[contact.id] || contact.name || contactHandle(contact));
   const phoneNumber = contact.phone || "";
   const localPhoneNumber = phoneNumber.replace(/^\+?549(?=\d{10}$)/, "");
-  const messageGroups = groupMessagesByDate(messages);
+  const messageGroups = groupMessagesByDate(messages,threadNotes.filter(n=>n.contact_id===contact?.id));
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);
   const assignLabel = assignedAgentId
@@ -1193,7 +1188,7 @@ export function MessageThread({
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <div className="crm-conversation-toolbar shrink-0 min-w-0">
         <ConversationStage key={conversation.id} conversationId={conversation.id} reviewEnabled={!!conversation.assigned_agent_id && (canManageMembers || conversation.assigned_agent_id===user?.id)} />
-        <ConversationNotes key={contact.id} contactId={contact.id} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1.5 text-xs font-semibold text-foreground hover:bg-muted">Resumen <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
+        <ConversationNotes key={contact.id} contactId={contact.id} onNotesChange={setThreadNotes} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1.5 text-xs font-semibold text-foreground hover:bg-muted">Resumen <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
         {summaryExpanded && <div className="max-h-[25dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card">
           <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id}/>
         </div>}
@@ -1206,7 +1201,7 @@ export function MessageThread({
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
-        ) : messages.length === 0 ? (
+        ) : messageGroups.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12">
             <p className="text-sm text-muted-foreground">{t("noMessagesYet")}</p>
             <p className="text-xs text-muted-foreground">
@@ -1237,7 +1232,9 @@ export function MessageThread({
                 </div>
                 {/* Messages */}
                 <div className="space-y-1 sm:space-y-2">
-                  {group.messages.map((msg) => {
+                  {group.items.map((item) => {
+                    if(item.kind==="note")return <div key={"note-"+item.note.id} className="flex justify-center"><div className="crm-internal-note max-w-[92%] rounded-lg px-3 py-2 text-xs"><div className="flex items-center gap-2 font-semibold"><LockKeyhole className="size-3"/>Nota CRM · Interna<span className="ml-auto font-normal">{chatTime(item.date)}</span></div><NoteContent value={item.note.note_text}/></div></div>;
+                    const msg=item.msg;
                     const parent = msg.reply_to_message_id
                       ? messagesById.get(msg.reply_to_message_id)
                       : null;
