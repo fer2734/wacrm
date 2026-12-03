@@ -15,7 +15,7 @@ import {
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, Archive, ArchiveRestore } from "lucide-react";
+import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy } from "lucide-react";
 import {chatListDate,fullChatDate,stageTone} from "@/lib/whatsapp-display";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ConversationStage } from "./conversation-stage";
 import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
 import { needsStageReview } from "@/lib/flows/stage-review";
@@ -572,6 +573,8 @@ export function ConversationList({
         <DialogContent className="max-w-xs p-4">
           <DialogHeader><DialogTitle>Opciones del chat</DialogTitle></DialogHeader>
           <p className="truncate text-sm font-medium text-foreground">{displayPhone(menuConversation?.contact?.name || menuConversation?.contact?.phone) || "Cliente"}</p>
+          {menuConversation && canSend && <ConversationStage key={"menu-"+menuConversation.id} conversationId={menuConversation.id} reviewEnabled={false}/>}
+          {menuConversation?.contact?.phone && <button type="button" className="rounded border p-2 text-xs" onClick={()=>void navigator.clipboard.writeText(displayPhone(menuConversation.contact?.phone)).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"))}>Copiar teléfono</button>}
           <button type="button" disabled={archiveBusy}
             className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border px-3 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
             onClick={() => {if(menuConversation) void changeArchived(menuConversation,!archivedIds.has(menuConversation.id));}}>
@@ -615,6 +618,8 @@ function ConversationItem({
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consumedRef = useRef(false);
+  const origin=useRef({x:0,y:0});
+  const number=displayPhone(contact?.phone);
   const clearPress = useCallback(() => {if(timerRef.current) clearTimeout(timerRef.current);timerRef.current=null;},[]);
   useEffect(() => () => clearPress(),[clearPress]);
   const startPress = useCallback(() => {
@@ -631,9 +636,11 @@ function ConversationItem({
   const fullDate=fullChatDate(conversation.last_message_at);
 
   return (
-    <button
+    <div role="button" tabIndex={0}
+      onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();handleClick();}}}
       onClick={handleClick}
-      onPointerDown={e => {if(e.pointerType === "touch" || e.pointerType === "pen") startPress();}}
+      onPointerDown={e => {if(e.pointerType === "touch" || e.pointerType === "pen"){origin.current={x:e.clientX,y:e.clientY};startPress();}}}
+      onPointerMove={e=>{if(Math.hypot(e.clientX-origin.current.x,e.clientY-origin.current.y)>10)clearPress();}}
       onPointerUp={clearPress}
       onPointerCancel={clearPress}
       onPointerLeave={clearPress}
@@ -659,11 +666,12 @@ function ConversationItem({
 
       {/* Content */}
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-sm font-medium text-foreground">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-0">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {displayName}
           </span>
-          <span className="shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{lastMessageDate}</span>
+          {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
+          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{lastMessageDate}</span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">
@@ -694,6 +702,6 @@ function ConversationItem({
         </div>
         {!assigneeName && !conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}
       </div>
-    </button>
+    </div>
   );
 }
