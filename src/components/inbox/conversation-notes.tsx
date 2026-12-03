@@ -8,9 +8,10 @@ import { useAuth } from "@/hooks/use-auth";
 import type { ContactNote } from "@/types";
 import { NoteContent } from "./note-content";
 
-export function ConversationNotes({ contactId, editSignal = 0, infoToggle }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode }) {
+export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNotesChange }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode; onNotesChange?: (notes:ContactNote[])=>void }) {
   const { user, accountId } = useAuth();
   const [notes, setNotes] = useState<ContactNote[]>([]);
+  useEffect(()=>{onNotesChange?.(notes);},[notes,onNotesChange]);
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -36,7 +37,7 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle }: { c
           .eq("contact_id", contactId)
           .order("created_at", { ascending: false });
         if (error) console.warn("Error sincronizando notas:", error.message);
-        else setNotes((data ?? []) as ContactNote[]);
+        else {const next=(data??[]) as ContactNote[];setNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}
       } while (refreshPending.current && document.visibilityState === "visible");
     } catch (error) {
       console.warn("Error sincronizando notas:", error);
@@ -73,7 +74,7 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle }: { c
       setEditingId(null);
       setDraft("");
       setAdding(true);
-      setMobileExpanded(true);
+      setMobileExpanded(false);
     }
     previousEditSignal.current = editSignal;
   }, [editSignal]);
@@ -86,14 +87,14 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle }: { c
     setDraft("");
     setEditingId(null);
     setAdding(true);
-    setMobileExpanded(true);
+    setMobileExpanded(false);
   }
 
   function editNote(note: ContactNote) {
     setDraft(note.note_text);
     setAdding(false);
     setEditingId(note.id);
-    setMobileExpanded(true);
+    setMobileExpanded(false);
   }
 
   function cancel() {
