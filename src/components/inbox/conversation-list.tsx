@@ -14,10 +14,9 @@ import {
   matchesContactFilters,
   normalizeConversations,
 } from "@/lib/inbox/conversations";
-import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy } from "lucide-react";
+import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
 import {chatListDate,fullChatDate,stageTone} from "@/lib/whatsapp-display";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
@@ -47,7 +46,6 @@ interface ConversationListProps {
    * or the tab was throttled. Optional so existing callers keep working.
    */
   resyncToken?: number;
-  initialFilter?: InboxFilter;
 }
 
 const STATUS_COLORS: Record<ConversationStatus, string> = {
@@ -70,7 +68,6 @@ export function ConversationList({
   conversations,
   onConversationsLoaded,
   resyncToken = 0,
-  initialFilter = "all",
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
   const {aliases}=useContactAliases();
@@ -128,16 +125,7 @@ export function ConversationList({
     toast.success(archive ? "Chat archivado" : "Chat recuperado");
   }, [user?.id,accountId,archiveBusy]);
 
-  const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
-    { label: t("filterAll"), value: "all" },
-    { label: t("filterUnread"), value: "unread" },
-    { label: t("filterWaiting"), value: "waiting" },
-    { label: t("filterUnassigned"), value: "unassigned" },
-    { label: t("filterExpiring"), value: "expiring" },
-  ], [t]);
-
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<InboxFilter>(initialFilter);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -303,7 +291,7 @@ export function ConversationList({
   const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now)).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now]);
   const reviewCount=conversations.filter(conv=>reviewIds.has(conv.id)&&(showArchives?archivedIds.has(conv.id):!archivedIds.has(conv.id))).length;
   const filtered = useMemo(() => {
-    let result = applyInboxFilter(conversations, filter, now);
+    let result = conversations;
     if(accountRole==="agent") result=result.filter(c=>c.assigned_agent_id===user?.id);
     result=result.filter(c=>matchesSalesFilters(salesStages[c.id]?.id,c.assigned_agent_id,stageFilter,canManageMembers?assigneeFilter:"all"));
 
@@ -328,7 +316,7 @@ export function ConversationList({
     }
 
     return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (!reviewOnly || reviewIds.has(conv.id)));
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
+  }, [conversations, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -357,8 +345,6 @@ export function ConversationList({
     [onSelect]
   );
 
-  const activeFilter = FILTER_OPTIONS.find((o) => o.value === filter);
-
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
     // the single pane showing; fixed 320px on desktop where it shares the
@@ -379,6 +365,7 @@ export function ConversationList({
         </div>
 
         <div className="flex min-w-0 items-center gap-1.5">
+          <ListFilter className={cn("size-4 shrink-0",stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all")?"text-primary":"text-muted-foreground")} aria-hidden="true"/>
           <select aria-label="Filtrar por etapa" title="Etapa comercial" value={stageFilter} onChange={e=>setStageFilter(e.target.value)} disabled={!stageReady} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-xs text-foreground">
             <option value="all">Todas las etapas</option>
             <option value="none">Sin etapa</option>
@@ -402,32 +389,6 @@ export function ConversationList({
             {showArchives ? "Volver a chats" : "Archivados"}
             {!showArchives && archivedIds.size > 0 && <span className="rounded-full bg-muted px-1.5 text-[10px]">{archivedIds.size}</span>}
           </button>
-          <DropdownMenu>
-            <DropdownMenuTrigger className="inline-flex items-center justify-center h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground rounded-md hover:bg-muted">
-                {activeFilter?.label ?? t("filterAll")}
-                <ChevronDown className="h-3 w-3" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="start"
-              className="border-border bg-popover"
-            >
-              {FILTER_OPTIONS.map((opt) => (
-                <DropdownMenuItem
-                  key={opt.value}
-                  onClick={() => setFilter(opt.value)}
-                  className={cn(
-                    "text-sm",
-                    filter === opt.value
-                      ? "text-primary"
-                      : "text-popover-foreground"
-                  )}
-                >
-                  {opt.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
           {tags.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
