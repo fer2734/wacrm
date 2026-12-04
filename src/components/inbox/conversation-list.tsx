@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { fetchAllInChunks, fetchAllPages } from "@/lib/supabase/paged-query";
+import { matchesSalesFilters } from "@/lib/inbox/sales-filters";
 import {
   CONVERSATION_SELECT,
   matchesContactFilters,
@@ -56,6 +58,7 @@ const STATUS_COLORS: Record<ConversationStatus, string> = {
 
 
 interface SalesStageLabel {
+  id: string;
   name: string;
   color: string;
   reviewedAt?: string | null;
@@ -71,13 +74,18 @@ export function ConversationList({
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
   const {aliases}=useContactAliases();
-  const {user, accountId, canManageMembers} = useAuth();
+  const {user, accountId, canManageMembers, accountRole} = useAuth();
+  const [stageFilter, setStageFilter] = useState("all");
+  const [assigneeFilter, setAssigneeFilter] = useState("all");
+  const [stageOptions, setStageOptions] = useState<SalesStageLabel[]>([]);
+  const [stageReady, setStageReady] = useState(false);
+  const [stageError, setStageError] = useState(false);
   const [assigneeNames, setAssigneeNames] = useState<Record<string, string>>({});
   useEffect(() => {
     if (!canManageMembers || !accountId) return;
     let cancelled = false;
     const load = async () => {
-      const {data, error} = await createClient().from('profiles').select('user_id,full_name').eq('account_id',accountId);
+      const {data, error} = await createClient().from('profiles').select('user_id,full_name').eq('account_id',accountId).in('account_role',['owner','admin','agent']);
       if (!cancelled && !error) setAssigneeNames(Object.fromEntries((data ?? []).map(p => [p.user_id, p.full_name?.trim() || 'Asesor'])));
     };
     void load();
@@ -148,41 +156,43 @@ export function ConversationList({
   );
 
   useEffect(() => {
-    if (!conversationIdsKey) return;
+    if (!accountId) return;
     const supabase = createClient();
-    const conversationIds = conversationIdsKey.split(",");
+    const conversationIds = conversationIdsKey ? conversationIdsKey.split(",") : [];
     let cancelled = false;
+    let request = 0;
 
     const refreshSalesStages = async () => {
-      const [dealsResult, stagesResult] = await Promise.all([
-        supabase
-          .from("deals")
-          .select("conversation_id,stage_id,created_at,stage_reviewed_at")
-          .in("conversation_id", conversationIds)
-          .order("created_at"),
-        supabase.from("pipeline_stages").select("id,name,color"),
-      ]);
-      if (cancelled) return;
-      if (dealsResult.error || stagesResult.error) {
-        console.error("Failed to load conversation sales stages:", {
-          deals: dealsResult.error?.message,
-          stages: stagesResult.error?.message,
-        });
-        return;
+      const version = ++request;
+      try {
+        const [deals, stages] = await Promise.all([
+          fetchAllInChunks<{conversation_id:string|null;stage_id:string;stage_reviewed_at:string|null},string>(
+            conversationIds,
+            (ids,from,to) => supabase.from("deals")
+              .select("conversation_id,stage_id,created_at,stage_reviewed_at")
+              .eq("account_id",accountId).in("conversation_id",ids)
+              .order("created_at").order("id").range(from,to)
+          ),
+          fetchAllPages<SalesStageLabel>((from,to)=>supabase.from("pipeline_stages")
+            .select("id,name,color").order("position").order("id").range(from,to))
+        ]);
+        if (cancelled || version !== request) return;
+        const stagesById = new Map(stages.map(item=>[item.id,item]));
+        const next: Record<string, SalesStageLabel> = {};
+        for (const deal of deals) {
+          if (!deal.conversation_id || next[deal.conversation_id]) continue;
+          const stage = stagesById.get(deal.stage_id);
+          if (stage) next[deal.conversation_id] = {...stage,reviewedAt:deal.stage_reviewed_at};
+        }
+        setSalesStages(next);
+        setStageOptions(stages);
+        setStageReady(true);
+        setStageError(false);
+      } catch (error) {
+        if (cancelled || version !== request) return;
+        console.error("Failed to load conversation sales stages",error);
+        setStageError(true);
       }
-      const stagesById = new Map<string, SalesStageLabel>(
-        (stagesResult.data ?? []).map((item) => [
-          item.id,
-          { name: item.name, color: item.color },
-        ])
-      );
-      const next: Record<string, SalesStageLabel> = {};
-      for (const deal of dealsResult.data ?? []) {
-        if (!deal.conversation_id || next[deal.conversation_id]) continue;
-        const selectedStage = stagesById.get(deal.stage_id);
-        if (selectedStage) next[deal.conversation_id] = {...selectedStage,reviewedAt:deal.stage_reviewed_at};
-      }
-      setSalesStages(next);
     };
 
     const refresh = () => { void refreshSalesStages(); };
@@ -203,7 +213,7 @@ export function ConversationList({
       window.removeEventListener("wacrm:sales-stage-changed", refresh);
       void supabase.removeChannel(channel);
     };
-  }, [conversationIdsKey]);
+  }, [conversationIdsKey,accountId,resyncToken]);
 
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
@@ -234,26 +244,19 @@ export function ConversationList({
     let cancelled = false;
 
     (async () => {
-      const { data, error } = await supabase
-        .from("conversations")
-        .select(CONVERSATION_SELECT)
-        .order("last_message_at", { ascending: false });
-
-      if (cancelled) return;
-
-      if (error) {
-        // Supabase errors have non-enumerable properties — log fields explicitly
-        console.error("Failed to fetch conversations:", {
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          code: error.code,
+      if (!accountId || !user?.id || !accountRole) return;
+      try {
+        const data=await fetchAllPages<Parameters<typeof normalizeConversations>[0][number]>((from,to)=>{
+          let query=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId);
+          if(accountRole==="agent") query=query.eq("assigned_agent_id",user.id);
+          return query.order("last_message_at",{ascending:false}).order("id").range(from,to);
         });
-        setLoading(false);
-        return;
+        if(cancelled)return;
+        onConversationsLoadedRef.current(normalizeConversations(data));
+      } catch(error) {
+        if(cancelled)return;
+        console.error("Failed to fetch conversations:",error);
       }
-
-      onConversationsLoadedRef.current(normalizeConversations(data ?? []));
       setLoading(false);
     })();
 
@@ -263,7 +266,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+  }, [resyncToken,accountId,accountRole,user?.id]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
@@ -301,6 +304,8 @@ export function ConversationList({
   const reviewCount=conversations.filter(conv=>reviewIds.has(conv.id)&&(showArchives?archivedIds.has(conv.id):!archivedIds.has(conv.id))).length;
   const filtered = useMemo(() => {
     let result = applyInboxFilter(conversations, filter, now);
+    if(accountRole==="agent") result=result.filter(c=>c.assigned_agent_id===user?.id);
+    result=result.filter(c=>matchesSalesFilters(salesStages[c.id]?.id,c.assigned_agent_id,stageFilter,canManageMembers?assigneeFilter:"all"));
 
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
@@ -323,7 +328,7 @@ export function ConversationList({
     }
 
     return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (!reviewOnly || reviewIds.has(conv.id)));
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds]);
+  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -373,6 +378,21 @@ export function ConversationList({
           />
         </div>
 
+        <div className="flex min-w-0 items-center gap-1.5">
+          <select aria-label="Filtrar por etapa" title="Etapa comercial" value={stageFilter} onChange={e=>setStageFilter(e.target.value)} disabled={!stageReady} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-xs text-foreground">
+            <option value="all">Todas las etapas</option>
+            <option value="none">Sin etapa</option>
+            {stageOptions.map(stage=><option key={stage.id} value={stage.id}>{stage.name}</option>)}
+          </select>
+          {canManageMembers&&<select aria-label="Filtrar por asesor" title="Asesor asignado" value={assigneeFilter} onChange={e=>setAssigneeFilter(e.target.value)} className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 text-xs text-foreground">
+            <option value="all">Todos los asesores</option>
+            <option value="none">Sin asignar</option>
+            {Object.entries(assigneeNames).sort((a,b)=>a[1].localeCompare(b[1],"es")).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+          </select>}
+          {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<button type="button" onClick={()=>{setStageFilter("all");setAssigneeFilter("all");}} title="Limpiar filtros comerciales" aria-label="Limpiar filtros comerciales" className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground"><X className="size-4"/></button>}
+        </div>
+        {stageError&&<p role="status" className="text-[11px] text-muted-foreground">No se pudieron actualizar las etapas.</p>}
+        {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<p className="text-[11px] text-muted-foreground">{filtered.length} {filtered.length===1?"conversación":"conversaciones"}</p>}
         <div className="flex flex-wrap items-center gap-1">
           {(reviewCount>0||reviewOnly)&&<button type="button" aria-pressed={reviewOnly} onClick={()=>setReviewOnly(v=>!v)} className={cn("rounded-md border px-2 py-1 text-xs font-medium",reviewOnly?"border-amber-500 bg-amber-500/15 text-foreground":"border-border text-muted-foreground")}>Revisar estado ({reviewCount})</button>}
           <button type="button" onClick={() => setShowArchives(x => !x)}
@@ -548,7 +568,7 @@ export function ConversationList({
           </div>
         ) : filtered.length === 0 ? (
           <div className="px-4 py-12 text-center">
-            <p className="text-sm text-muted-foreground">{showArchives ? "No hay chats archivados" : t("noConversations")}</p>
+            <p className="text-sm text-muted-foreground">{stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all") ? "No hay conversaciones que coincidan con los filtros." : showArchives ? "No hay chats archivados" : t("noConversations")}</p>
           </div>
         ) : (
           <div className="flex flex-col">
