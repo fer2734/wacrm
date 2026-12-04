@@ -1,179 +1,41 @@
-'use client'
-
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { useTranslations } from 'next-intl'
-
-import { createClient } from '@/lib/supabase/client'
-import { useAuth } from '@/hooks/use-auth'
-import { useRealtime } from '@/hooks/use-realtime'
-import { Button } from '@/components/ui/button'
-import { loadActivity } from '@/lib/dashboard/queries'
-import type { ActivityItem } from '@/lib/dashboard/types'
-import {
-  browserTimeZone,
-  loadOverview,
-  needsSetup,
-  parseOverviewRange,
-  type DashboardOverview,
-  type OverviewRange,
-} from '@/lib/dashboard/overview'
-import { derivePresence } from '@/lib/presence'
-
-import { ActivityFeed } from '@/components/dashboard/activity-feed'
-import { AttentionRow } from '@/components/dashboard/attention-row'
-import { CampaignsCard } from '@/components/dashboard/campaigns-card'
-import { KpiRow } from '@/components/dashboard/kpi-row'
-import { MessageVolumeCard } from '@/components/dashboard/message-volume-card'
-import { OverviewHeader } from '@/components/dashboard/overview-header'
-import { PipelineCard } from '@/components/dashboard/pipeline-card'
-import { ReplyQueueCard } from '@/components/dashboard/reply-queue-card'
-import { SetupChecklist } from '@/components/dashboard/setup-checklist'
-import { TeamCard } from '@/components/dashboard/team-card'
-
-const POLL_MS = 60_000
-const REALTIME_DEBOUNCE_MS = 2_000
-
-export default function DashboardPage() {
-  return (
-    <Suspense fallback={null}>
-      <DashboardPageInner />
-    </Suspense>
-  )
-}
-
-function DashboardPageInner() {
-  const t = useTranslations('Dashboard.overview')
-  const router = useRouter()
-  const searchParams = useSearchParams()
-  const range = parseOverviewRange(searchParams.get('range'))
-  const { defaultCurrency, profile } = useAuth()
-
-  const [overview, setOverview] = useState<DashboardOverview | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [activity, setActivity] = useState<ActivityItem[] | null>(null)
-  const [activityLoading, setActivityLoading] = useState(true)
-  const [now, setNow] = useState(() => Date.now())
-  const requestRef = useRef(0)
-  const debounceRef = useRef<number | null>(null)
-
-  const refresh = useCallback((days: OverviewRange) => {
-    const request = ++requestRef.current
-    loadOverview(createClient(), days, browserTimeZone())
-      .then((data) => {
-        if (request !== requestRef.current) return
-        setOverview(data)
-        setFailed(false)
-        setNow(Date.now())
-      })
-      .catch((err) => {
-        if (request !== requestRef.current) return
-        console.error('[dashboard] overview failed:', err)
-        setFailed(true)
-      })
-  }, [])
-
-  useEffect(() => {
-    refresh(range)
-  }, [range, refresh])
-
-  useEffect(() => {
-    loadActivity(createClient(), 50)
-      .then(setActivity)
-      .catch((err) => console.error('[dashboard] activity failed:', err))
-      .finally(() => setActivityLoading(false))
-  }, [])
-
-  useEffect(() => {
-    const tick = window.setInterval(() => {
-      setNow(Date.now())
-      if (document.visibilityState === 'visible') refresh(range)
-    }, POLL_MS)
-    return () => window.clearInterval(tick)
-  }, [range, refresh])
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current) window.clearTimeout(debounceRef.current)
-    },
-    [],
-  )
-
-  const scheduleRefresh = useCallback(() => {
-    if (debounceRef.current) window.clearTimeout(debounceRef.current)
-    debounceRef.current = window.setTimeout(() => refresh(range), REALTIME_DEBOUNCE_MS)
-  }, [range, refresh])
-
-  useRealtime({
-    channelName: 'dashboard-overview',
-    onMessageEvent: scheduleRefresh,
-    onConversationEvent: scheduleRefresh,
-  })
-
-  const handleRangeChange = useCallback(
-    (next: OverviewRange) => {
-      const params = new URLSearchParams(searchParams.toString())
-      params.set('range', String(next))
-      setFailed(false)
-      router.replace(`/dashboard?${params.toString()}`, { scroll: false })
-    },
-    [router, searchParams],
-  )
-
-  const data = overview?.days === range ? overview : null
-
-  const onlineCount = useMemo(
-    () =>
-      (overview?.replies.team ?? []).filter(
-        (m) => derivePresence(m.presence ?? undefined, m.lastSeenAt, now) === 'online',
-      ).length,
-    [overview, now],
-  )
-
-  if (failed && !data) {
-    return (
-      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
-        <p className="text-sm text-muted-foreground">{t('loadFailed')}</p>
-        <Button variant="outline" size="sm" onClick={() => refresh(range)}>
-          {t('retry')}
-        </Button>
-      </div>
-    )
-  }
-
-  return (
-    <div className="space-y-4">
-      <OverviewHeader
-        data={data}
-        now={now}
-        name={profile?.full_name ?? null}
-        range={range}
-        onRangeChange={handleRangeChange}
-      />
-
-      {data && needsSetup(data.setup) ? (
-        <SetupChecklist setup={data.setup} />
-      ) : (
-        <>
-          <AttentionRow data={data} now={now} onlineCount={onlineCount} />
-          <KpiRow data={data} currency={defaultCurrency} />
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-            <MessageVolumeCard data={data} />
-            <ReplyQueueCard data={data} now={now} />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            <PipelineCard data={data} currency={defaultCurrency} />
-            <TeamCard data={data} now={now} />
-            <div className="lg:col-span-2 2xl:col-span-1">
-              <CampaignsCard data={data} />
-            </div>
-          </div>
-
-          <ActivityFeed items={activity} loading={activityLoading} />
-        </>
-      )}
-    </div>
-  )
+"use client";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
+import Link from "next/link";
+import {CalendarDays,CheckCircle,Users,TrendingUp,RefreshCw,Target} from "lucide-react";
+import {createClient} from "@/lib/supabase/client";
+import {useAuth} from "@/hooks/use-auth";
+type Seller={seller:string|null;name:string;total:number;new_clients:number;won:number;lost:number;undated_won:number;interviews:number;completed:number;overdue:number;upcoming:number};
+type Stage={id:string;name:string;color:string;position:number;deal_status:string};
+type Count={seller:string|null;stage_id:string;count:number};
+type Appointment={seller:string;starts_at:string;kind:string};
+type Data={sellers:Seller[];stages:Stage[];stage_counts:Count[];upcoming:Appointment[]};
+const nf=new Intl.NumberFormat("es-AR");
+const dayFmt=new Intl.DateTimeFormat("es-AR",{timeZone:"America/Argentina/Buenos_Aires",year:"numeric",month:"2-digit",day:"2-digit"});
+function bounds(range:string){const parts=Object.fromEntries(dayFmt.formatToParts(new Date()).map(p=>[p.type,p.value]));const y=Number(parts.year),m=Number(parts.month)-1,d=Number(parts.day);const end=new Date(Date.UTC(y,m,d+1,3));const start=range==="month"?new Date(Date.UTC(y,m,1,3)):new Date(Date.UTC(y,m,d-(Number(range)-1),3));return{start:start.toISOString(),end:end.toISOString()};}
+const ranges=[["1","Hoy"],["7","Últimos 7 días"],["month","Este mes"],["30","Últimos 30 días"],["90","Últimos 90 días"]];
+const ratio=(a:number,b:number)=>b?nf.format(Math.round(a/b*1000)/10)+"%":"—";
+function Tile({label,value,note,icon:Icon}:{label:string;value:string|number;note:string;icon:typeof Users}){return <article className="min-w-0 rounded-xl border border-border bg-card p-3 sm:p-4"><div className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><Icon className="size-4 shrink-0 text-primary"/>{label}</div><div className="mt-2 text-2xl font-bold tabular-nums">{typeof value==="number"?nf.format(value):value}</div><p className="mt-1 text-xs text-muted-foreground">{note}</p></article>}
+export default function DashboardPage(){
+ const {accountId,user,accountRole}=useAuth();
+ const [range,setRange]=useState("month"),[seller,setSeller]=useState("all"),[data,setData]=useState<Data|null>(null),[error,setError]=useState(false),[busy,setBusy]=useState(false);
+ const ticket=useRef(0);
+ const refresh=useCallback(async()=>{if(!accountId||!user?.id)return;const n=++ticket.current;setBusy(true);const b=bounds(range);try{const {data,error}=await createClient().rpc("valle_sales_dashboard",{p_start:b.start,p_end:b.end});if(n!==ticket.current)return;if(error)throw error;setData(data as Data);setError(false);}catch{if(n===ticket.current)setError(true);}finally{if(n===ticket.current)setBusy(false);}},[accountId,user?.id,range]);
+ useEffect(()=>{const run=()=>void refresh();const initial=window.setTimeout(run,0),interval=window.setInterval(run,30000);window.addEventListener("focus",run);window.addEventListener("wacrm-agenda-changed",run);window.addEventListener("wacrm:sales-stage-changed",run);return()=>{++ticket.current;window.clearTimeout(initial);window.clearInterval(interval);window.removeEventListener("focus",run);window.removeEventListener("wacrm-agenda-changed",run);window.removeEventListener("wacrm:sales-stage-changed",run);};},[refresh]);
+ const selected=useMemo(()=>(data?.sellers??[]).filter(s=>seller==="all"||(s.seller??"none")===seller),[data,seller]);
+ const sum=(key:Exclude<keyof Seller,"seller"|"name">)=>selected.reduce((a,s)=>a+Number(s[key]||0),0);
+ const match=(id:string|null)=>seller==="all"||(id??"none")===seller;
+ const stages=useMemo(()=>[...(data?.stages??[]),{id:"none",name:"Sin etapa",color:"#94a3b8",position:999,deal_status:"open"}],[data]);
+ const count=(id:string,person?:string|null)=>(data?.stage_counts??[]).filter(c=>c.stage_id===id&&match(c.seller)&&(person===undefined||c.seller===person)).reduce((a,c)=>a+Number(c.count),0);
+ const total=sum("total"),won=sum("won"),lost=sum("lost"),interviews=sum("interviews"),completed=sum("completed");
+ const open=stages.filter(s=>s.id!=="none"&&s.deal_status!=="won"&&s.deal_status!=="lost").reduce((a,s)=>a+count(s.id),0);
+ const upcoming=(data?.upcoming??[]).filter(a=>match(a.seller));
+ return <div className="space-y-4"><div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-xl font-bold sm:text-2xl">Panel comercial</h1><p className="text-sm text-muted-foreground">Etapas, ventas y entrevistas del equipo.</p></div><div className="flex flex-wrap items-center gap-2"><select aria-label="Período" value={range} onChange={e=>setRange(e.target.value)} className="rounded-lg border border-border bg-background p-2 text-sm">{ranges.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>{(accountRole==="owner"||accountRole==="admin")&&<select aria-label="Vendedor" value={seller} onChange={e=>setSeller(e.target.value)} className="max-w-40 rounded-lg border border-border bg-background p-2 text-sm"><option value="all">Todo el equipo</option>{data?.sellers.map(s=><option key={s.seller??"none"} value={s.seller??"none"}>{s.name}</option>)}</select>}<button type="button" aria-label="Actualizar panel" onClick={()=>void refresh()} className="rounded-lg border border-border p-2"><RefreshCw className={"size-4 "+(busy?"animate-spin":"")}/></button></div></div>
+ {error&&<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">No se pudo actualizar el panel. {data?"Se muestran los últimos datos disponibles.":"Intentá nuevamente."}</p>}
+ {!data?<div className="rounded-xl border border-border p-8 text-center text-sm text-muted-foreground">{error?"Sin datos disponibles":"Cargando indicadores comerciales…"}</div>:<>
+ <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4"><Tile label="Ventas cerradas" value={won} note="Cierres del período" icon={CheckCircle}/><Tile label="Tasa de cierre" value={ratio(won,won+lost)} note="Ventas / operaciones cerradas" icon={TrendingUp}/><Tile label="Clientes nuevos" value={sum("new_clients")} note="Ingresos del período, no mérito del vendedor" icon={Users}/><Tile label="Oportunidades abiertas" value={open} note="Etapas comerciales actuales" icon={Target}/><Tile label="Entrevistas agendadas" value={interviews} note="Presenciales y videollamadas del período" icon={CalendarDays}/><Tile label="Entrevistas completadas" value={completed} note={ratio(completed,interviews)+" de las agendadas"} icon={CheckCircle}/><Tile label="Próximos 7 días" value={sum("upcoming")} note="Entrevistas pendientes" icon={CalendarDays}/><Tile label="Entrevistas atrasadas" value={sum("overdue")} note="Fecha pasada, sin completar" icon={CalendarDays}/></div>
+ <section className="rounded-xl border border-border bg-card p-3 sm:p-4"><div className="mb-3 flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">Etapas comerciales actuales</h2><p className="text-xs text-muted-foreground">{total} clientes únicos · foto actual, independiente del período</p></div><Link href="/seguimiento" className="text-xs font-medium text-primary underline">Ver seguimiento</Link></div><div className="grid gap-x-6 gap-y-3 md:grid-cols-2">{stages.map(s=>{const n=count(s.id);return <div key={s.id}><div className="mb-1 flex justify-between gap-2 text-xs"><span>{s.name}</span><span className="tabular-nums font-medium">{n} · {ratio(n,total)}</span></div><div className="h-2.5 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full" style={{width:total?100*n/total+"%":"0%",backgroundColor:/^#[0-9a-f]{3,8}$/i.test(s.color)?s.color:"var(--primary)"}}/></div></div>})}</div>{sum("undated_won")>0&&<p className="mt-3 text-xs text-muted-foreground">{sum("undated_won")} ventas sin fecha de cierre; no se incluyen en el período.</p>}</section>
+ <section className="rounded-xl border border-border bg-card p-3 sm:p-4"><h2 className="font-semibold">Rendimiento por vendedor</h2><p className="mb-3 text-xs text-muted-foreground">Ordenado por cierres. Los ingresos se atribuyen al responsable actual.</p><div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-xs sm:text-sm"><thead><tr className="border-b border-border text-muted-foreground">{["Vendedor","Cartera actual","Ingresos","Ventas","No interesado*","Tasa cierre","Entrevistas","Completadas","Atrasadas"].map(h=><th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr></thead><tbody>{selected.map(s=><tr key={s.seller??"none"} className="border-b border-border last:border-0"><td className="px-2 py-3 font-medium">{s.name}</td>{[s.total,s.new_clients,s.won,s.lost,ratio(s.won,s.won+s.lost),s.interviews,s.completed,s.overdue].map((v,i)=><td key={i} className={"px-2 py-3 tabular-nums "+(i===2?"font-bold text-primary":"")}>{v}</td>)}</tr>)}</tbody></table></div><p className="mt-2 text-xs text-muted-foreground">* Operaciones perdidas con fecha de cierre en el período. La tasa no mide conversión de leads.</p></section>
+ <section className="rounded-xl border border-border bg-card p-3 sm:p-4"><h2 className="font-semibold">Etapas por vendedor</h2><p className="mb-3 text-xs text-muted-foreground">Distribución de cartera en las etapas configuradas.</p><div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-left text-xs"><thead><tr className="border-b border-border text-muted-foreground"><th className="p-2">Vendedor</th>{stages.map(s=><th key={s.id} className="p-2 font-medium">{s.name}</th>)}</tr></thead><tbody>{selected.map(s=><tr key={s.seller??"none"} className="border-b border-border last:border-0"><td className="p-2 font-medium">{s.name}</td>{stages.map(st=><td key={st.id} className="p-2 tabular-nums">{count(st.id,s.seller)}</td>)}</tr>)}</tbody></table></div></section>
+ <section className="rounded-xl border border-border bg-card p-3 sm:p-4"><div className="mb-3 flex justify-between gap-2"><div><h2 className="font-semibold">Próximas entrevistas</h2><p className="text-xs text-muted-foreground">Agenda de los próximos 7 días · horario argentino</p></div><Link href="/agenda" className="text-xs font-medium text-primary underline">Mi agenda</Link></div>{upcoming.length?upcoming.map((a,i)=><div key={a.seller+a.starts_at+i} className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2 text-sm last:border-0"><span>{new Date(a.starts_at).toLocaleString("es-AR",{timeZone:"America/Argentina/Buenos_Aires",weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})}</span><span>{a.kind==="video"?"Videollamada":"Entrevista presencial"}</span><span className="text-muted-foreground">{data.sellers.find(s=>s.seller===a.seller)?.name??"Usuario"}</span></div>):<p className="py-3 text-sm text-muted-foreground">No hay entrevistas pendientes en los próximos 7 días.</p>}</section>
+ </>}</div>;
 }
