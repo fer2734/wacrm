@@ -16,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HeaderBell } from "@/components/layout/header-bell";
 import { ModeToggle } from "@/components/layout/mode-toggle";
 
 const pageTitles: Record<string, string> = {
@@ -73,11 +74,12 @@ export function Header({ onOpenSidebar, desktopSidebarOpen = true, onToggleDeskt
         </button>
         {onToggleDesktopSidebar && <button type="button" onClick={onToggleDesktopSidebar} aria-expanded={desktopSidebarOpen} aria-label={desktopSidebarOpen ? "Ocultar menú lateral" : "Mostrar menú lateral"} title={desktopSidebarOpen ? "Ocultar menú lateral" : "Mostrar menú lateral"} className="hidden size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:flex">{desktopSidebarOpen ? <PanelLeftClose className="size-5"/> : <PanelLeftOpen className="size-5"/>}</button>}
         <h1 className="truncate text-base font-semibold text-foreground sm:text-lg">
-          {pathname.startsWith("/private-whatsapp") ? "Mi WhatsApp privado" : pathname.startsWith("/seguimiento") ? "Seguimiento comercial" : t(titleKey as string)}
+          {pathname.startsWith("/chat-interno") ? "Chat interno" : pathname.startsWith("/private-whatsapp") ? "Mi WhatsApp privado" : pathname.startsWith("/seguimiento") ? "Seguimiento comercial" : t(titleKey as string)}
         </h1>
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        <HeaderBell />
         <ModeToggle />
 
         <DropdownMenu>
