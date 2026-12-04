@@ -189,6 +189,10 @@ export function MessageThread({
   const tQuote = useTranslations("Inbox.replyQuote");
 
   const { user, accountId, canManageMembers } = useAuth();
+  const [transferPermission,setTransferPermission]=useState<string|null>(null);
+  const [assignBusy,setAssignBusy]=useState(false);
+  const canTransferOwn=!!user?.id&&transferPermission===user.id&&conversation?.assigned_agent_id===user.id;
+  useEffect(()=>{if(!user?.id||!accountId)return;let live=true;const id=user.id;void createClient().rpc("can_transfer_own_crm").then(({data,error})=>{if(live)setTransferPermission(!error&&data===true?id:null);});return()=>{live=false;};},[user?.id,accountId]);
   const {aliases,save:saveAlias}=useContactAliases();
   const [nameEditor,setNameEditor]=useState(false);
   const [nameDraft,setNameDraft]=useState("");
@@ -942,6 +946,13 @@ export function MessageThread({
     async (agentId: string | null) => {
       if (!conversation) return;
 
+      if (assignBusy || (!canManageMembers && (!canTransferOwn || !agentId || agentId===user?.id))) return;
+      if (!canManageMembers) {
+        if(!window.confirm("¿Reasignar este cliente al asesor seleccionado? Dejará de estar en tu bandeja."))return;
+        setAssignBusy(true);
+        try {const {data,error}=await createClient().rpc("transfer_own_crm_conversation",{p_conversation_id:conversation.id,p_target_user_id:agentId});if(error||data!==agentId)throw error??new Error("Transferencia rechazada");toast.success("Cliente reasignado");onAssignChange(conversation.id,agentId);}catch{toast.error("No se pudo reasignar el cliente. Verificá que siga asignado a vos.");}finally{setAssignBusy(false);}
+        return;
+      }
       const supabase = createClient();
       const { data, error } = await supabase
         .from("conversations")
@@ -967,7 +978,7 @@ export function MessageThread({
 
       onAssignChange(conversation.id, assignedAgentId);
     },
-    [conversation, onAssignChange, t],
+    [conversation, onAssignChange, t, assignBusy, canManageMembers, canTransferOwn, user?.id],
   );
 
   // Empty state — same WhatsApp-style doodle background as the active
@@ -1117,9 +1128,12 @@ export function MessageThread({
             </button>
           )}
 
-          {/* Only administrators assign conversations. */}
-          {canManageMembers && <DropdownMenu>
+          {/* Admins assign any conversation; selected agents transfer their own. */}
+          {(canManageMembers||canTransferOwn) && <DropdownMenu>
             <DropdownMenuTrigger
+              disabled={assignBusy}
+              aria-label="Asignar cliente a otro asesor"
+              title="Asignar cliente a otro asesor"
               className={cn(
                 "inline-flex h-8 items-center justify-center gap-0.5 rounded-md px-1 text-xs hover:bg-muted sm:h-7 sm:gap-1 sm:px-2",
                 assignedAgentId ? "text-primary" : "text-muted-foreground"
@@ -1138,7 +1152,7 @@ export function MessageThread({
                   {t("noTeammates")}
                 </DropdownMenuItem>
               ) : (
-                profiles.map((p) => {
+                profiles.filter(p=>canManageMembers||p.user_id!==user?.id).map((p) => {
                   const isSelected = p.user_id === assignedAgentId;
                   const presence = getPresence(p.user_id);
                   return (
@@ -1168,7 +1182,7 @@ export function MessageThread({
                   );
                 })
               )}
-              {assignedAgentId && (
+              {canManageMembers && assignedAgentId && (
                 <>
                   <DropdownMenuSeparator className="bg-border" />
                   <DropdownMenuItem

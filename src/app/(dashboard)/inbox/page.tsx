@@ -600,22 +600,19 @@ function InboxPageInner() {
 
   const handleAssignChange = useCallback(
     (conversationId: string, assignedAgentId: string | null) => {
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === conversationId
-            ? { ...c, assigned_agent_id: assignedAgentId ?? undefined }
-            : c
-        )
-      );
-      if (activeConversation?.id === conversationId) {
-        setActiveConversation((prev) =>
-          prev
-            ? { ...prev, assigned_agent_id: assignedAgentId ?? undefined }
-            : prev
-        );
+      if(isAgent && assignedAgentId!==user?.id){
+        setConversations(prev=>prev.filter(c=>c.id!==conversationId));
+        if(activeConversation?.id===conversationId){
+          clearThread();
+          const url=new URL(window.location.href);url.searchParams.delete("c");window.history.replaceState(null,"",url);
+        }
+        setResyncToken(n=>n+1);
+        return;
       }
+      setConversations(prev=>prev.map(c=>c.id===conversationId?{...c,assigned_agent_id:assignedAgentId??undefined}:c));
+      if(activeConversation?.id===conversationId)setActiveConversation(prev=>prev?{...prev,assigned_agent_id:assignedAgentId??undefined}:prev);
     },
-    [activeConversation]
+    [activeConversation,isAgent,user?.id,clearThread]
   );
 
   // On mobile (<lg) we show a SINGLE pane — either the list or the
