@@ -76,7 +76,6 @@ import {
   templateNamesInMessages,
 } from "@/lib/whatsapp/template-message-view";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
-import { resolveAssignmentResult } from "@/lib/inbox/assignment";
 import {
   businessReactionOn,
   withBusinessReaction,
@@ -947,39 +946,22 @@ export function MessageThread({
       if (!conversation) return;
 
       if (assignBusy || (!canManageMembers && (!canTransferOwn || !agentId || agentId===user?.id))) return;
-      if (!canManageMembers) {
-        if(!window.confirm("¿Reasignar este cliente al asesor seleccionado? Dejará de estar en tu bandeja."))return;
-        setAssignBusy(true);
-        try {const {data,error}=await createClient().rpc("transfer_own_crm_conversation",{p_conversation_id:conversation.id,p_target_user_id:agentId});if(error||data!==agentId)throw error??new Error("Transferencia rechazada");toast.success("Cliente reasignado");onAssignChange(conversation.id,agentId);}catch{toast.error("No se pudo reasignar el cliente. Verificá que siga asignado a vos.");}finally{setAssignBusy(false);}
-        return;
-      }
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("conversations")
-        .update({ assigned_agent_id: agentId })
-        .eq("id", conversation.id)
-        .select("assigned_agent_id")
-        .single();
-
-      if (error) {
-        console.error("Failed to update assignment:", error);
+      if (!canManageMembers && !window.confirm("¿Reasignar este cliente al asesor seleccionado? Dejará de estar en tu bandeja.")) return;
+      setAssignBusy(true);
+      try {
+        const {data,error}=await createClient().rpc("assign_crm_conversation_to_agent",{p_conversation_id:conversation.id,p_target_user_id:agentId});
+        if(error||data!==agentId)throw error??new Error("Transferencia rechazada");
+        toast.success(agentId?"Cliente reasignado":"Cliente sin asignar");
+        onAssignChange(conversation.id,agentId);
+      } catch {
         toast.error(t("assignmentUpdateFailed"));
-        return;
-      }
-
-      const { assignedAgentId, rejected } = resolveAssignmentResult(
-        agentId,
-        data?.assigned_agent_id,
-      );
-      if (rejected) {
-        toast.error(t("assigneeNoLongerMember"));
-        setProfilesVersion((v) => v + 1);
-      }
-
-      onAssignChange(conversation.id, assignedAgentId);
+        setProfilesVersion(v=>v+1);
+      } finally {setAssignBusy(false);}
     },
     [conversation, onAssignChange, t, assignBusy, canManageMembers, canTransferOwn, user?.id],
   );
+
+  const eligibleAssignees=profiles.filter(p=>p.account_role==="agent"&&(canManageMembers||p.user_id!==user?.id));
 
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the
@@ -1147,12 +1129,12 @@ export function MessageThread({
               align="end"
               className="border-border bg-popover"
             >
-              {profiles.length === 0 ? (
+              {eligibleAssignees.length === 0 ? (
                 <DropdownMenuItem disabled className="text-sm text-muted-foreground">
                   {t("noTeammates")}
                 </DropdownMenuItem>
               ) : (
-                profiles.filter(p=>canManageMembers||p.user_id!==user?.id).map((p) => {
+                eligibleAssignees.map((p) => {
                   const isSelected = p.user_id === assignedAgentId;
                   const presence = getPresence(p.user_id);
                   return (
