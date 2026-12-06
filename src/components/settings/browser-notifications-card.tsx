@@ -1,5 +1,6 @@
 'use client';
 
+import { MobilePushCard } from './mobile-push-card';
 import { showBrowserNotification } from '@/lib/notifications/show-browser-notification';
 import { useState, useSyncExternalStore } from 'react';
 import { Bell, BellRing, CircleAlert, Loader2 } from 'lucide-react';
@@ -120,6 +121,7 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
         <CardDescription>{t('description')}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <MobilePushCard />
         {!supported && (
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <CircleAlert className="size-4 shrink-0" />

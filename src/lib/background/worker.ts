@@ -1,4 +1,5 @@
 import {supabaseAdmin} from '@/lib/flows/admin-client';
+import {processMobilePush} from './mobile-push';
 import {processAssignmentEmails} from './assignment-email';
 import {processIdleSalesRuns} from './sales-followup';
 import {processMemberDeletions} from '@/lib/auth/member-deletion';
@@ -6,7 +7,7 @@ type State={started:boolean;busy:boolean;lastTick:string|null;lastSuccess:string
 const host=globalThis as typeof globalThis&{valleFollowupWorker?:State};
 export function workerState(){return host.valleFollowupWorker??{started:false,busy:false,lastTick:null,lastSuccess:null}}
 export function startFollowupWorker(){if(host.valleFollowupWorker?.started)return;const state:State={started:true,busy:false,lastTick:null,lastSuccess:null};host.valleFollowupWorker=state;
- const tick=async()=>{if(state.busy)return;state.busy=true;state.lastTick=new Date().toISOString();try{const results=await Promise.allSettled([processIdleSalesRuns(),processMemberDeletions(),processAssignmentEmails(),processAgendaEmails()]);const jobs=['sales','member-deletions','assignment-email','agenda-email'];results.forEach((result,i)=>{if(result.status==='rejected')console.error('[background '+jobs[i]+']',result.reason instanceof Error?result.reason.message:'worker error')});if(results.every(result=>result.status==='fulfilled'))state.lastSuccess=new Date().toISOString()}catch(error){console.error('[sales-followup]',error instanceof Error?error.message:'worker error')}finally{state.busy=false}};
+ const tick=async()=>{if(state.busy)return;state.busy=true;state.lastTick=new Date().toISOString();try{const results=await Promise.allSettled([processIdleSalesRuns(),processMemberDeletions(),processAssignmentEmails(),processAgendaEmails(),processMobilePush()]);const jobs=['sales','member-deletions','assignment-email','agenda-email','mobile-push'];results.forEach((result,i)=>{if(result.status==='rejected')console.error('[background '+jobs[i]+']',result.reason instanceof Error?result.reason.message:'worker error')});if(results.every(result=>result.status==='fulfilled'))state.lastSuccess=new Date().toISOString()}catch(error){console.error('[sales-followup]',error instanceof Error?error.message:'worker error')}finally{state.busy=false}};
  const timer=setInterval(()=>void tick(),15000);timer.unref();void tick();
 }
 

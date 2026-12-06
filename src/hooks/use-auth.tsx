@@ -10,6 +10,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { disableMobilePush } from "@/lib/notifications/mobile-push-client";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
@@ -382,6 +383,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     const supabase = createClient();
+    try { await disableMobilePush(); } catch { /* Session revocation also removes registered devices. */ }
     await supabase.auth.signOut();
     setUser(null);
     setProfile(null);
