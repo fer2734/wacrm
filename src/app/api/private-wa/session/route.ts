@@ -4,7 +4,7 @@ import {privateWASecrets} from "@/lib/private-wa/secrets";
 export const dynamic="force-dynamic";
 const headers={"Cache-Control":"private, no-store, max-age=0"};
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
-const actions=["start","pair","logout","send","media","archive","read","sync"];
+const actions=["start","pair","logout","send","new-chat","media","archive","read","sync"];
 async function proxy(action:string,body:Record<string,unknown>={}){
  const ctx=await getCurrentAccount();
  const inboxId=String(body.inboxId||"");
@@ -12,15 +12,16 @@ async function proxy(action:string,body:Record<string,unknown>={}){
  const {data:inbox,error:ie}=await ctx.supabase.from("private_wa_inboxes").select("id,linked_number").eq("id",inboxId).eq("account_id",ctx.accountId).eq("user_id",ctx.userId).maybeSingle();
  if(ie||!inbox)return reply({error:"Bandeja no disponible."},403);
  if(action==="pair"&&inbox.linked_number&&String(body.phone||"").replace(/\D/g,"")!==inbox.linked_number)return reply({error:"Esta bandeja pertenece a otro número. Agregá una bandeja nueva."},409);
- if(["send","media","archive","read","sync"].includes(action)&&(!inbox.linked_number||body.linkedNumber!==inbox.linked_number))return reply({error:"Número no asociado a esta bandeja."},409);
+ if(["send","new-chat","media","archive","read","sync"].includes(action)&&(!inbox.linked_number||body.linkedNumber!==inbox.linked_number))return reply({error:"Número no asociado a esta bandeja."},409);
  const {gatewayUrl:host,gatewayToken:token}=privateWASecrets();
  if(!host||!token)return reply({error:"Servicio privado no configurado."},503);
  if(action==="pair"&&!/^\d{10,15}$/.test(String(body.phone||"").replace(/\D/g,"")))return reply({error:"Ingresá el teléfono con código de país."},400);
+ if(action==="new-chat"&&(!/^\d{10,15}$/.test(String(body.phone||""))||typeof body.text!=="string"||!body.text.trim()||body.text.length>20000))return reply({error:"Ingresá un número internacional y un mensaje válido."},400);
  if(action==="send"&&(!body.chatId||(!body.text&&!body.media)))return reply({error:"Mensaje vacío."},400);
  const url=new URL("/session/"+ctx.userId+"/"+inboxId+"/"+action,host);
  let response:Response;
  try{
-  response=await fetch(url,{method:action==="status"?"GET":"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Account-Id":ctx.accountId},...(action==="status"?{}:{body:JSON.stringify({...body,accountId:ctx.accountId,userId:ctx.userId,inboxId,expectedPhone:inbox.linked_number})}),signal:AbortSignal.timeout(action==="media"||action==="send"?60000:30000),cache:"no-store"});
+  response=await fetch(url,{method:action==="status"?"GET":"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Account-Id":ctx.accountId},...(action==="status"?{}:{body:JSON.stringify({...body,accountId:ctx.accountId,userId:ctx.userId,inboxId,expectedPhone:inbox.linked_number})}),signal:AbortSignal.timeout(action==="media"||action==="send"||action==="new-chat"?60000:30000),cache:"no-store"});
  }catch{return reply({error:"No se pudo conectar al servicio privado."},503);}
  if(action==="media"&&response.ok){
   const type=response.headers.get("content-type")||"application/octet-stream";

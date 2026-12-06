@@ -110,7 +110,7 @@ async function connect(s){
  s.status='starting';s.qr=null;s.code=null;s.error=null;
  const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
  s.client=client;
- client.on('qr',async qr=>{if(s.closed||s.client!==client)return;const image=await QRCode.toDataURL(qr,{width:320,margin:2});if(s.closed||s.client!==client||s.pairPhone)return;s.status='pairing';s.qr=image;});
+ client.on('qr',async qr=>{if(s.closed||s.client!==client||s.pairPhone||s.status==='connected'||s.status==='binding'||typeof qr!=='string'||!qr)return;const seq=(s.qrSeq||0)+1;s.qrSeq=seq;try{const image=await QRCode.toDataURL(qr,{width:320,margin:4});if(s.closed||s.client!==client||s.pairPhone||s.qrSeq!==seq||s.status==='connected'||s.status==='binding')return;s.status='pairing';s.qr=image;s.error=null;}catch{if(!s.closed&&s.client===client)s.error='No se pudo generar el QR. Intentá nuevamente o usá el código de vinculación.';}});
  client.on('code',code=>{if(s.closed||s.client!==client||!s.pairPhone)return;s.status='pairing';s.code=code;s.qr=null;});
  client.on('ready',async()=>{
   if(s.closed||s.client!==client)return;
@@ -160,7 +160,7 @@ http.createServer(async(req,res)=>{
  if(req.url==='/health')return response(res,200,{ok:true});
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
  try{
- const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
+ const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|new-chat|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
  if(!m||!uuid.test(m[1])||!uuid.test(m[2])||!uuid.test(account||''))return response(res,404,{error:'Not found'});
  const [,user,inbox,action]=m,k=key(account,user,inbox);let s=sessions.get(k);
  if(action==='status'&&req.method==='GET')return response(res,200,state(s));
@@ -187,6 +187,19 @@ http.createServer(async(req,res)=>{
  }
  if(!s||s.status!=='connected'||!s.client||body.linkedNumber!==s.phone)return response(res,409,{error:'WhatsApp no conectado o número distinto'});
  if(action==='sync'){void sync(s,body.backfill===true);return response(res,200,state(s));}
+ if(action==='new-chat'){
+   const phone=String(body.phone||''),text=typeof body.text==='string'?body.text.trim():'';
+   if(!/^\d{10,15}$/.test(phone)||!text||text.length>20000)return response(res,400,{error:'Número o mensaje inválido'});
+   const number=await s.client.getNumberId(phone);
+   const chatId=idOf(number);
+   if(!validChat(chatId)||chatId.endsWith('@g.us'))return response(res,404,{error:'El número no está registrado en WhatsApp'});
+   let existing=null;try{existing=await s.client.getChatById(chatId);}catch{}
+   if(existing?.isLocked)return response(res,404,{error:'Chat no disponible'});
+   const sent=await s.client.sendMessage(chatId,text);
+   if(!sent)return response(res,502,{error:'WhatsApp no confirmó el envío'});
+   try{const chat=await sent.getChat();if(!chat||chat.isLocked)throw Error('Chat unavailable');await write(s,chat,[sent]);return response(res,200,{ok:true,chatId:idOf(chat.id)});}
+   catch{s.syncError=true;return response(res,200,{ok:true,chatId,syncPending:true});}
+  }
  if(!validChat(body.chatId))return response(res,400,{error:'Chat inválido'});
  const chat=await s.client.getChatById(body.chatId);
  if(!chat||chat.isLocked)return response(res,404,{error:'Chat no disponible'});
