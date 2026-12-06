@@ -55,11 +55,16 @@ export function SalesRoutingSettings() {
         <div className="divide-y divide-border rounded-lg border border-border">
           {advisors.map(a => <div key={a.id} className="flex items-center justify-between gap-2 p-3">
             <span className="min-w-0 break-words text-sm font-medium">{a.name}</span>
-            <button type="button" role="switch" aria-checked={a.enabled} aria-label={'Recibir clientes: ' + a.name} disabled={busy !== null}
-              onClick={() => void toggle(a)}
-              className={'shrink-0 rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-60 ' + (a.enabled ? 'border-emerald-600/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : 'border-border bg-muted text-muted-foreground')}>
-              {busy === a.id ? 'Guardando…' : a.enabled ? 'Recibe clientes' : 'Pausado'}
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              <span className="text-xs text-muted-foreground" aria-live="polite">{busy === a.id ? 'Guardando…' : a.enabled ? 'Activo' : 'Pausado'}</span>
+              <button type="button" role="switch" aria-checked={a.enabled} aria-label={'Recibir clientes: ' + a.name} disabled={busy !== null}
+                onClick={() => void toggle(a)}
+                className="inline-flex h-11 w-14 items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60">
+                <span aria-hidden="true" className={'relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ' + (a.enabled ? 'bg-emerald-600' : 'bg-slate-400 dark:bg-slate-600')}>
+                  <span className={'absolute left-1 size-5 rounded-full bg-white shadow-sm transition-transform ' + (a.enabled ? 'translate-x-5' : 'translate-x-0')} />
+                </span>
+              </button>
+            </div>
           </div>)}
           {advisors.length === 0 && <p className="p-3 text-sm text-muted-foreground">No hay asesores registrados.</p>}
         </div>

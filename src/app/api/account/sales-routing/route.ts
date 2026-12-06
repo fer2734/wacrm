@@ -30,7 +30,10 @@ export async function POST(request: Request) {
     const { data, error } = await supabaseAdmin().rpc('set_sales_agent_receiving', {
       p_account_id: ctx.accountId, p_actor_id: ctx.userId, p_target_id: body.userId, p_enabled: body.enabled,
     });
-    if (error) return NextResponse.json({ error: 'No se pudo actualizar el asesor.' }, { status: error.code === '42501' ? 403 : error.code === '22023' ? 400 : 500 });
+    if (error) {
+      console.error('[sales-routing] Update failed:', error.code, error.message);
+      return NextResponse.json({ error: 'No se pudo actualizar el asesor.' }, { status: error.code === '42501' ? 403 : error.code === '22023' ? 400 : 500 });
+    }
     return NextResponse.json({ paused: data });
   } catch (error) { return toErrorResponse(error); }
 }
