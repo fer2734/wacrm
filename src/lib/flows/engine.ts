@@ -516,9 +516,9 @@ async function executeHandoff(
         await logEvent(db,run.id,"error",node.node_key,{reason:"handoff_notice_failed",detail:err instanceof Error?err.message:String(err)});
       }
     }
-    const { error } = await db.rpc("assign_next_sales_agent", { p_account_id: run.account_id, p_conversation_id: run.conversation_id, p_summary: summary });
+    const { data: assignedAgent, error } = await db.rpc("assign_next_sales_agent", { p_account_id: run.account_id, p_conversation_id: run.conversation_id, p_summary: summary });
     if (error) throw new Error(error.message);
-    await endRun(db, run.id, "handed_off", "round_robin_assignment");
+    await endRun(db, run.id, "handed_off", assignedAgent ? "round_robin_assignment" : "no_enabled_sales_agents");
     return;
   }
   const convUpdate: Record<string, unknown> = {

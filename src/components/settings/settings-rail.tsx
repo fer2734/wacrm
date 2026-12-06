@@ -33,7 +33,7 @@ export function SettingsRail({
   hints?: Partial<Record<SettingsSection, ReactNode>>;
 }) {
   const t = useTranslations('Settings');
-  const { isAgent } = useAuth();
+  const { isAgent, canManageMembers } = useAuth();
   const activeRef = useRef<HTMLButtonElement>(null);
 
   // When horizontal (mobile), keep the active chip in view. On desktop
@@ -59,7 +59,7 @@ export function SettingsRail({
     >
       {RAIL_GROUPS.map(({ label, group }) => {
         const items = SETTINGS_SECTIONS.filter(
-          (s) => SECTION_META[s].group === group && (!isAgent || ['profile', 'security', 'appearance'].includes(s)),
+          (s) => SECTION_META[s].group === group && (!isAgent || ['profile', 'security', 'appearance'].includes(s)) && (s !== 'sales-routing' || canManageMembers),
         );
         if (items.length === 0) return null;
         return (
@@ -92,7 +92,7 @@ export function SettingsRail({
                   )}
                 >
                   <Icon className="size-4 shrink-0" />
-                  <span className="flex-1">{t(`sections.${s}`)}</span>
+                  <span className="flex-1">{s === 'sales-routing' ? meta.label : t(`sections.${s}`)}</span>
                   {hints?.[s] != null ? (
                     <span
                       className={cn(
