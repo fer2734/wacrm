@@ -4,10 +4,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import WA from 'whatsapp-web.js';
+import {createMediaCache} from './media-cache.mjs';
 const {Client,LocalAuth,MessageMedia}=WA;
 const dir=process.env.DATA_DIR||'/data', secret=process.env.GATEWAY_TOKEN||'', callbackSecret=process.env.LEAD_CALLBACK_SECRET||'';
 const callbackURL=new URL('/api/private-wa/sync',process.env.LEAD_CALLBACK_URL);
 if(secret.length<32||callbackSecret.length<32)throw Error('Missing private gateway secrets');
+const mediaCache=createMediaCache(path.join(dir,'media-archive'));
 const sessions=new Map(),uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const validChat=id=>typeof id==='string'&&/^[0-9-]+@(c\.us|lid|g\.us)$/.test(id);
 const folder=(account,user,inbox)=>inbox===user?path.join(dir,'web-inbox',account,user):path.join(dir,'web-inbox',account,user,'inboxes',inbox);
@@ -37,12 +39,28 @@ async function metadata(s,chat,extra=false){
  }
  return out;
 }
+const mediaScope=s=>({account:s.account,user:s.user,inbox:s.inbox,phone:s.phone});
+function archiveRecentMedia(s,chatId,messages){
+ // Bounded independent queue: media download failures cannot interrupt text sync.
+ for(const m of messages){
+  if(!m.hasMedia||!idOf(m.id)||(s.mediaPending||0)>=12)continue;
+  s.mediaPending=(s.mediaPending||0)+1;
+  s.mediaQueue=(s.mediaQueue||Promise.resolve()).then(async()=>{
+   if(s.closed||s.status!=='connected')return;
+   const scope=mediaScope(s),id=idOf(m.id);
+   if(await mediaCache.get(scope,chatId,id))return;
+   const media=await m.downloadMedia();
+   if(media?.data&&media.data.length<=27_000_000)await mediaCache.put(scope,chatId,id,media.mimetype,Buffer.from(media.data,'base64'));
+  }).catch(()=>{}).finally(()=>{s.mediaPending--;});
+ }
+}
 async function write(s,chat,messages=[],cursor=null,extra=false){
  const c=await metadata(s,chat,extra);
  if(!validChat(c.chat_id))return;
  const rows=messages.filter(m=>m?.id&&m.timestamp).map(msg).filter(m=>m.message_id);
  for(let i=0;i<rows.length;i+=50)await callback(s,{action:'batch',chat:c,messages:rows.slice(i,i+50)});
  if(!rows.length||cursor)await callback(s,{action:'batch',chat:c,messages:[],...(cursor?{cursor}: {})});
+ archiveRecentMedia(s,c.chat_id,messages.slice(-12));
 }
 async function cursors(s){
  const map=new Map();
@@ -53,9 +71,10 @@ async function cursors(s){
  }
  return map;
 }
-async function sync(s){
- if(s.status!=='connected'||s.syncing||s.closed)return;
- s.syncing=true;s.syncError=false;
+async function sync(s,backfill=false){
+ if(s.status!=='connected'||s.closed)return;
+ if(s.syncing){if(backfill)s.backfillRequested=true;return;}
+ s.syncing=true;s.syncError=false;if(backfill)s.historyLimited=false;
  try{
   await callback(s,{action:'connected'});
   const known=await cursors(s);
@@ -64,18 +83,19 @@ async function sync(s){
   for(const chat of chats){
    if(s.closed||s.status!=='connected')break;
    const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
-   if(old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);continue;}
-   let limit=old?.sync_cursor?30:100,messages=await chat.fetchMessages({limit});
-   while(old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
+   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);continue;}
+   let limit=backfill?2500:old?.sync_cursor?30:250,messages=await chat.fetchMessages({limit});
+   while(!backfill&&old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
     limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
    }
    const idx=old?.sync_cursor?messages.findIndex(m=>idOf(m.id)===old.sync_cursor):-1;
    // With a missing checkpoint, store the available recent interval (deduped in DB).
-   const fresh=idx>=0?messages.slice(idx+1):messages;
+   const fresh=backfill?messages:idx>=0?messages.slice(idx+1):messages;
+   if((backfill||!old?.sync_cursor||idx<0)&&messages.length>=limit)s.historyLimited=true;
    const tail=messages.at(-1);
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
   }
- }catch{ s.syncError=true; }finally{s.syncing=false;}
+ }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 function queueEvent(s,m){
  if(s.closed)return;
@@ -135,7 +155,7 @@ async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
 function response(res,status,payload){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(payload));}
 function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),b=Buffer.from(secret);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
 async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
-const state=s=>({status:s?.status==='binding'?'starting':s?.status||'not_connected',error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError});
+const state=s=>({status:s?.status==='binding'?'starting':s?.status||'not_connected',error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError,historyLimited:!!s?.historyLimited});
 http.createServer(async(req,res)=>{
  if(req.url==='/health')return response(res,200,{ok:true});
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
@@ -146,7 +166,7 @@ http.createServer(async(req,res)=>{
  if(action==='status'&&req.method==='GET')return response(res,200,state(s));
  if(req.method!=='POST')return response(res,405,{error:'Method not allowed'});
  const body=await read(req);
- if(body.accountId!==account||body.inboxId!==inbox)return response(res,403,{error:'Wrong account'});
+ if(body.accountId!==account||body.userId!==user||body.inboxId!==inbox)return response(res,403,{error:'Wrong account'});
  if(action==='start'||action==='pair'){
   const phone=String(body.phone||'').replace(/\D/g,'');
   if(action==='pair'&&!/^\d{10,15}$/.test(phone))return response(res,400,{error:'Número inválido'});
@@ -161,8 +181,12 @@ http.createServer(async(req,res)=>{
   await fs.rm(path.join(folder(account,user,inbox),'session.json'),{force:true});
   return response(res,200,{status:'disconnected'});
  }
+ if(action==='media'&&validChat(body.chatId)&&typeof body.messageId==='string'&&body.messageId.length<=250){
+  const cached=await mediaCache.get({account,user,inbox,phone:body.linkedNumber},body.chatId,body.messageId);
+  if(cached){res.writeHead(200,{'content-type':cached.mime,'cache-control':'no-store','content-length':cached.bytes.length});return res.end(cached.bytes);}
+ }
  if(!s||s.status!=='connected'||!s.client||body.linkedNumber!==s.phone)return response(res,409,{error:'WhatsApp no conectado o número distinto'});
- if(action==='sync'){void sync(s);return response(res,200,state(s));}
+ if(action==='sync'){void sync(s,body.backfill===true);return response(res,200,state(s));}
  if(!validChat(body.chatId))return response(res,400,{error:'Chat inválido'});
  const chat=await s.client.getChatById(body.chatId);
  if(!chat||chat.isLocked)return response(res,404,{error:'Chat no disponible'});
@@ -183,7 +207,8 @@ http.createServer(async(req,res)=>{
   if(!message||idOf((await message.getChat()).id)!==body.chatId||!message.hasMedia)return response(res,404,{error:'Archivo no disponible'});
   const media=await message.downloadMedia();if(!media?.data)return response(res,404,{error:'Archivo no disponible'});
   const bytes=Buffer.from(media.data,'base64');if(bytes.length>20_000_000)return response(res,413,{error:'Archivo grande'});
-  res.writeHead(200,{'content-type':media.mimetype,'cache-control':'no-store','content-length':bytes.length});return res.end(bytes);
+  await mediaCache.put(mediaScope(s),body.chatId,String(body.messageId),media.mimetype,bytes);
+   res.writeHead(200,{'content-type':media.mimetype,'cache-control':'no-store','content-length':bytes.length});return res.end(bytes);
  }
  return response(res,405,{error:'Method not allowed'});
  }catch{return response(res,500,{error:'No se pudo completar la operación privada'});}
