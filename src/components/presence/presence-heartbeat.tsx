@@ -20,7 +20,7 @@ import { HEARTBEAT_MS, IDLE_AFTER_MS, type StoredPresence } from "@/lib/presence
  * 'offline' from staleness — no unreliable unload write needed.
  */
 export function PresenceHeartbeat() {
-  const { accountId } = useAuth();
+  const { accountId, user } = useAuth();
 
   // 0 = "never recorded"; set on mount so we don't read the clock during
   // render (impure). Until the effect runs the tab counts as active.
@@ -31,7 +31,7 @@ export function PresenceHeartbeat() {
     // window on a fresh signup — authed but profile/account row not yet
     // created — would make touch_presence raise "No account for caller"
     // and log a spurious error. The effect re-runs once accountId lands.
-    if (!accountId) return;
+    if (!accountId || !user?.id) return;
 
     const supabase = createClient();
     let cancelled = false;
@@ -56,6 +56,8 @@ export function PresenceHeartbeat() {
       const t = Date.now();
       if (t - lastBeatAt < 1_000) return;
       lastBeatAt = t;
+      const { data: { session } } = await supabase.auth.getSession();
+      if (cancelled || session?.user.id !== user.id) return;
       const { error } = await supabase.rpc("touch_presence", {
         p_status: currentStatus(),
       });
@@ -99,7 +101,7 @@ export function PresenceHeartbeat() {
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
-  }, [accountId]);
+  }, [accountId, user?.id]);
 
   return null;
 }

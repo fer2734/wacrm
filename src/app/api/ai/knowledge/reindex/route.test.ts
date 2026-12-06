@@ -109,3 +109,6 @@ describe('POST /api/ai/knowledge/reindex', () => {
     expect(res.body).toMatchObject({ success: false, reindexed: 0 })
   })
 })
+
+
+vi.mock('@/lib/ai/admin-client', () => ({ supabaseAdmin: () => ({}) }))

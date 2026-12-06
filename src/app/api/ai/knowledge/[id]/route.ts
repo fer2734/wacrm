@@ -1,3 +1,4 @@
+import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { NextResponse } from 'next/server'
 import {
   getCurrentAccount,
@@ -81,7 +82,7 @@ export async function PATCH(request: Request, { params }: Params) {
 
     if (content !== undefined) {
       const { key: embeddingsApiKey, corrupt } = await loadEmbeddingsKey(
-        supabase,
+        supabaseAdmin(),
         accountId,
       )
       let ingest: IngestResult

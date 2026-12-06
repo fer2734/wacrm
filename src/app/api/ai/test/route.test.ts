@@ -101,3 +101,6 @@ describe('POST /api/ai/test stored key reuse', () => {
     ])
   })
 })
+
+
+vi.mock('@/lib/ai/admin-client', () => ({ supabaseAdmin: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: h.stored, error: null }) }) }) }) }) }))

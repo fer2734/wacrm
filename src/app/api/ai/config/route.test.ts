@@ -135,3 +135,6 @@ describe('POST /api/ai/config stored key reuse', () => {
     expect(h.updates[0]).toMatchObject({ base_url: 'https://1.1.1.1/v1', api_key: 'enc:new-key' })
   })
 })
+
+
+vi.mock('@/lib/ai/admin-client', () => ({ supabaseAdmin: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: h.stored, error: null }) }) }), update: (patch: Record<string, unknown>) => ({ eq: async () => { h.updates.push(patch); return { error: null } } }) }) }) }))
