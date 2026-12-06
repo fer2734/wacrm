@@ -17,6 +17,7 @@ export function validateSalesAnswer(key:string,raw:string):ReplyCheck{
  if(!value)return {kind:"clarify"};
  const aside=salesAside(value);if(aside)return {kind:"clarify",message:aside.message};
  if(/^(?:no lo se|no se|todavia no se|no tengo decidido|cualquiera|indistinto|a definir|otra|otro|no importa)$/.test(s))return {kind:"accept",value};
+ if(key==="capital"&&/\b(?:usado|vehiculo|entrego|entregaria|permuta|tengo un|tengo una)\b/i.test(s))return {kind:"accept",value};
  if(key==="capital"||key==="cuota"){
    const short=/^\$?\s*(\d{1,3})\s*$/.exec(value);
    // In the local sales context, a positive bare 1–3 digit amount means thousands of pesos.

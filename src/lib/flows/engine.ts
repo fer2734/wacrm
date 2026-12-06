@@ -510,7 +510,7 @@ async function executeHandoff(
     // Early handoffs bypass that node and need their own customer-facing notice.
     if (node.node_key !== "handoff" && run.contact_id) {
       try {
-        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:"¡Muchas gracias por la información! Registramos tu consulta. Nuestro equipo de Valle Automotores continuará la atención cuando esté disponible."});
+        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:"¡Gracias por comunicarte con Valle Automotores! Un asesor continuará la atención para ayudarte con tu consulta. Puede escribirte desde otro número."});
         await logEvent(db,run.id,"message_sent",node.node_key,{reason:"handoff_notice"});
       } catch (err) {
         await logEvent(db,run.id,"error",node.node_key,{reason:"handoff_notice_failed",detail:err instanceof Error?err.message:String(err)});
@@ -1176,7 +1176,11 @@ async function handleReplyForActiveRun(
     const captured = checked?.kind === "accept" ? checked.value : message.text.trim();
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
       const newVars = { ...run.vars, [cfg.var_key]: captured };
-      if (!(await claimReplyTransition(db, run, cfg.next_node_key, { vars: newVars }))) {
+      const unknownVehicleDetail = isSales && /^(?:no lo se|no se|todavia no se|no tengo decidido|cualquiera|indistinto|a definir|no importa)$/i.test(captured.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().replace(/[.!?]+$/g,""));
+      // Keep financial qualification even if the customer has not chosen a vehicle.
+      const skipDetails = unknownVehicleDetail && ["auto_marca","camioneta_marca","auto_modelo","camioneta_modelo"].includes(currentNode.node_key) && nodes.has("capital");
+      const nextKey = skipDetails ? "capital" : cfg.next_node_key;
+      if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
       }
       run.vars = newVars;
@@ -1184,7 +1188,7 @@ async function handleReplyForActiveRun(
         captured_key: cfg.var_key,
         captured_length: captured.length,
       });
-      const outcome = await advanceFromNodeKey(db, run, cfg.next_node_key, nodes);
+      const outcome = await advanceFromNodeKey(db, run, nextKey, nodes);
       return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
     }
   }

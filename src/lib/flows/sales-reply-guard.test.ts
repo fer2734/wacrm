@@ -24,3 +24,5 @@ describe("Valle sales intake guard",()=>{
    expect(validateSalesAnswer("capital","buenisimo").kind).toBe("clarify");
  });
 });
+
+it("accepts a used vehicle as capital without inventing an amount",()=>expect(validateSalesAnswer("capital","Tengo un usado para entregar")).toEqual({kind:"accept",value:"Tengo un usado para entregar"}));
