@@ -225,7 +225,7 @@ export const VALLE_SALES_FLOW: FlowTemplate = {
     "node_key": "despedida",
     "node_type": "send_message",
     "config": {
-      "text": "¡Gracias, {{vars.nombre}}! Ya registramos tu consulta y la vamos a derivar a un asesor de Valle Automotores para continuar la atención.",
+      "text": "¡Gracias, {{vars.nombre}}! Ya registramos tu consulta. Nuestro equipo de Valle Automotores continuará la atención cuando esté disponible.",
       "next_node_key": "handoff"
     }
   },

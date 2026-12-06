@@ -24,11 +24,12 @@ export async function processIdleSalesRuns(){await processReminders();const db=s
  for(const run of (data??[]) as IdleRun[]){
   const {data:prior}=await db.from('flow_run_events').select('id').eq('flow_run_id',run.id).eq('event_type','timeout').contains('payload',{reason:'idle_after_reminder',notice_sent:true}).limit(1);
   let sent=!!prior?.length;
-  try{if(!sent)await engineSendText({accountId:run.account_id,userId:run.user_id,contactId:run.contact_id,conversationId:run.conversation_id,stopWhenAssigned:true,text:'Voy a derivar tu consulta a un asesor de Valle Automotores para que continúe la atención desde su propio WhatsApp. ¡Gracias por contactarnos!'});sent=true}catch(error){console.error('[sales-followup] notification failed',error instanceof Error?error.message:'send failed')}
-  const summary=['Derivación automática: sin respuesta durante 10 minutos después del recordatorio.',...Object.entries(run.vars??{}).filter(([key])=>key!=='initial_message').map(([key,value])=>`${key}: ${String(value)}`)].join('\n');
-  const {error:assignment}=await db.rpc('assign_next_sales_agent',{p_account_id:run.account_id,p_conversation_id:run.conversation_id,p_summary:summary});
+  try{if(!sent)await engineSendText({accountId:run.account_id,userId:run.user_id,contactId:run.contact_id,conversationId:run.conversation_id,stopWhenAssigned:true,text:'Registramos tu consulta. Un asesor de Valle Automotores continuará la atención desde su propio WhatsApp cuando esté disponible. ¡Gracias por contactarnos!'});sent=true}catch(error){console.error('[sales-followup] notification failed',error instanceof Error?error.message:'send failed')}
+  const summary=['Derivación automática: sin respuesta, luego del recordatorio y el plazo de 10 minutos.',...Object.entries(run.vars??{}).filter(([key])=>key!=='initial_message').map(([key,value])=>`${key}: ${String(value)}`)].join('\n');
+  const {data:assignedAgent,error:assignment}=await db.rpc('assign_next_sales_agent',{p_account_id:run.account_id,p_conversation_id:run.conversation_id,p_summary:summary});
   if(assignment){console.error('[sales-followup] assignment failed',assignment.message);await db.from('flow_runs').update({status:'active',ended_at:null,end_reason:'retry_idle_assignment'}).eq('id',run.id).eq('end_reason','idle_after_reminder');}
-  await db.from('flow_run_events').insert({flow_run_id:run.id,event_type:'timeout',payload:{reason:'idle_after_reminder',notice_sent:sent,assigned:!assignment}});
+  if(!assignment&&!assignedAgent)await db.from('flow_runs').update({end_reason:'no_enabled_sales_agents'}).eq('id',run.id).eq('end_reason','idle_after_reminder');
+  await db.from('flow_run_events').insert({flow_run_id:run.id,event_type:'timeout',payload:{reason:'idle_after_reminder',notice_sent:sent,assigned:!assignment&&!!assignedAgent,no_enabled_sales_agents:!assignment&&!assignedAgent}});
  }
  return (data??[]).length;
 }

@@ -510,7 +510,7 @@ async function executeHandoff(
     // Early handoffs bypass that node and need their own customer-facing notice.
     if (node.node_key !== "handoff" && run.contact_id) {
       try {
-        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:"¡Muchas gracias por la información! Un asesor comercial de Valle Automotores continuará con tu consulta para ofrecerte las alternativas según lo que estás buscando. En breve nos pondremos en contacto con vos."});
+        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:"¡Muchas gracias por la información! Registramos tu consulta. Nuestro equipo de Valle Automotores continuará la atención cuando esté disponible."});
         await logEvent(db,run.id,"message_sent",node.node_key,{reason:"handoff_notice"});
       } catch (err) {
         await logEvent(db,run.id,"error",node.node_key,{reason:"handoff_notice_failed",detail:err instanceof Error?err.message:String(err)});
