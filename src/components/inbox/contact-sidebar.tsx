@@ -1,6 +1,6 @@
 "use client";
 import {NoteContent} from "./note-content";
-import {SalesInterview} from "./sales-interview";
+import {BotIntakeSummary} from "./bot-intake-summary";
 import {useCallback,useEffect,useRef,useState} from 'react';import {toast} from 'sonner';import {Phone,ExternalLink,Save,Copy} from 'lucide-react';
 import type {Contact,ContactNote} from '@/types';import {createClient} from '@/lib/supabase/client';import {useAuth} from '@/hooks/use-auth';import {useContactAliases} from '@/hooks/use-contact-aliases';import {Button} from '@/components/ui/button';import {Input} from '@/components/ui/input';import {Textarea} from '@/components/ui/textarea';import {TaskEditor,taskTitle,type AgendaTask} from '@/components/agenda/task-editor';
 export function ContactSidebar({contact,conversationId}:{contact:Contact|null;conversationId?:string}){return contact?<ContactDetails key={contact.id+":"+(conversationId??"")} contact={contact} conversationId={conversationId}/>:null}
@@ -13,13 +13,24 @@ function ContactDetails({contact,conversationId}:{contact:Contact;conversationId
  const phone=(contact.phone??'').replace(/\D/g,'');
  const localPhone=(contact.phone??'').replace(/^\+?549(?=\d{10}$)/,'');
  return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-3 text-[.8rem]">
- <h3 className="mb-2 font-semibold">Detalles del contacto</h3><label className="grid gap-1 text-xs">Nombre para mí<div className="flex min-w-0 gap-1"><Input value={name??aliases[contact.id]??''} placeholder={contact.name??'Nombre personalizado'} onChange={e=>setName(e.target.value)} className="min-h-9 text-xs" maxLength={180}/><Button variant="outline" size="icon-sm" aria-label="Guardar nombre para mí" onClick={()=>void save(contact.id,name??aliases[contact.id]??'').then(ok=>ok?toast.success('Nombre personal guardado'):toast.error('No se pudo guardar'))}><Save className="size-3"/></Button></div></label>
+ <h3 className="mb-2 font-semibold">Seguimiento del cliente</h3>
+ <section className="mb-3 rounded-lg border border-border p-2">
+  <h4 className="mb-1 font-semibold">Nueva nota</h4><Textarea value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-24 text-xs" placeholder="Agregar nota para el seguimiento"/><Button variant="outline" size="sm" className="mt-2 w-full text-xs" disabled={saving||!note.trim()} onClick={()=>void add()}>Guardar nota</Button>
+
+ </section>
+ {conversationId&&<div className="mb-3 overflow-hidden rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id}/></div>}
+  <div className="space-y-2"><h4 className="font-semibold">Notas guardadas ({notes.length})</h4>{notes.length===0?<p className="text-muted-foreground">Sin notas anteriores.</p>:notes.map(n=><article key={n.id} className="rounded-lg border border-border p-2"><NoteContent value={n.note_text}/><time className="mt-1 block text-[.68rem] text-muted-foreground">{new Date(n.created_at).toLocaleString('es-AR')}</time></article>)}</div>
+
+ <details className="mt-3 rounded-lg border border-border p-2">
+ <summary className="cursor-pointer text-xs font-semibold">Datos del contacto y agenda</summary>
+ <div className="mt-2">
+  <label className="grid gap-1 text-xs">Nombre para mí<div className="flex min-w-0 gap-1"><Input value={name??aliases[contact.id]??''} placeholder={contact.name??'Nombre personalizado'} onChange={e=>setName(e.target.value)} className="min-h-9 text-xs" maxLength={180}/><Button variant="outline" size="icon-sm" aria-label="Guardar nombre para mí" onClick={()=>void save(contact.id,name??aliases[contact.id]??'').then(ok=>ok?toast.success('Nombre personal guardado'):toast.error('No se pudo guardar'))}><Save className="size-3"/></Button></div></label>
  {contact.phone&&<div className="my-2 flex items-center gap-1 break-all"><Phone className="size-3 shrink-0"/><span className="min-w-0 break-all">{localPhone}</span><Button variant="outline" size="icon-sm" aria-label="Copiar teléfono" title="Copiar teléfono" onClick={()=>void navigator.clipboard.writeText(localPhone).then(()=>toast.success('Teléfono copiado')).catch(()=>toast.error('No se pudo copiar el teléfono'))}><Copy className="size-3"/></Button></div>}
  {phone&&<a className="mb-3 flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border px-2 text-center text-xs font-medium hover:bg-muted" target="_blank" rel="noreferrer" href={`https://wa.me/${phone}`}><ExternalLink className="size-3"/>Abrir en mi WhatsApp</a>}
  <Button size="sm" className="mb-2 text-xs" onClick={()=>{setEditing(null);setOpen(true)}}>Agendar llamada o entrevista</Button>
- <SalesInterview contactId={contact.id} conversationId={conversationId}/>
  {tasks.length>0&&<div className="mb-3 space-y-2"><h4 className="font-semibold">Actividades de este contacto</h4>{tasks.map((task,index)=><div key={task.id} className="rounded border border-border p-2">{task.completed&&(index===0||!tasks[index-1].completed)&&<h5 className="mb-2 font-semibold">Completadas</h5>}<label className="flex items-start gap-2"><input type="checkbox" className="mt-1 shrink-0" checked={task.completed} onChange={()=>void createClient().from('advisor_tasks').update({completed:!task.completed}).eq('id',task.id).then(({error})=>{if(error)toast.error('No se pudo actualizar');else window.dispatchEvent(new Event('wacrm-agenda-changed'))})}/><span className={`min-w-0 break-words ${task.completed?'line-through':''}`}>{taskTitle(task)}<span className="block text-[.7rem] text-muted-foreground">{new Date(task.starts_at).toLocaleString('es-AR')}</span></span></label><button className="mt-1 text-primary underline" onClick={()=>{setEditing(task);setOpen(true)}}>Editar</button></div>)}</div>}
- <h4 className="mb-1 font-semibold">Notas</h4><Textarea value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-16 text-xs" placeholder="Agregar nota para el seguimiento"/><Button variant="outline" size="sm" className="my-2 text-xs" disabled={saving||!note.trim()} onClick={()=>void add()}>Guardar nota</Button>
- <div className="space-y-2"><h4 className="font-semibold">Notas guardadas ({notes.length})</h4>{notes.length===0?<p className="text-muted-foreground">Sin notas anteriores.</p>:notes.map(n=><article key={n.id} className="rounded-lg border border-border p-2"><NoteContent value={n.note_text}/><time className="mt-1 block text-[.68rem] text-muted-foreground">{new Date(n.created_at).toLocaleString('es-AR')}</time></article>)}</div>
+
+ </div>
+ </details>
  <TaskEditor open={open} onOpenChange={setOpen} task={editing} contact={contact}/></aside>;
 }
