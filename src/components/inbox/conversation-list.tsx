@@ -15,7 +15,7 @@ import {
   normalizeConversations,
 } from "@/lib/inbox/conversations";
 import { cn } from "@/lib/utils";
-import type { Conversation, ConversationStatus, Tag } from "@/types";
+import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
 import {chatListDate,fullChatDate,stageTone} from "@/lib/whatsapp-display";
 import { useTranslations } from "next-intl";
@@ -30,7 +30,7 @@ import {
 import { ConversationStage } from "./conversation-stage";
 import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
-import { needsStageReview, STAGE_REVIEW_MS } from "@/lib/flows/stage-review";
+import { needsStageReview, STAGE_REVIEW_NOTICE_MS } from "@/lib/flows/stage-review";
 import { useRouter } from "next/navigation";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -48,11 +48,7 @@ interface ConversationListProps {
   resyncToken?: number;
 }
 
-const STATUS_COLORS: Record<ConversationStatus, string> = {
-  open: "bg-primary",
-  pending: "bg-amber-500",
-  closed: "bg-muted-foreground",
-};
+
 
 
 interface SalesStageLabel {
@@ -205,7 +201,7 @@ export function ConversationList({
       }
     };
 
-    const refresh = () => { void refreshSalesStages(); };
+    const refresh = () => { setNow(Date.now()); void refreshSalesStages(); };
     refresh();
     // The active conversation stage dispatches this event after a save.
     window.addEventListener("wacrm:sales-stage-changed", refresh);
@@ -319,7 +315,7 @@ export function ConversationList({
     const key="wacrm:stage-review-notice:"+accountId+":"+user.id;
     let last=reviewNoticeAt.current;
     try{last=Math.max(last,Number(localStorage.getItem(key))||0);}catch{}
-    if(now-last<STAGE_REVIEW_MS)return;
+    if(now-last<STAGE_REVIEW_NOTICE_MS)return;
     reviewNoticeAt.current=now;
     try{localStorage.setItem(key,String(now));}catch{}
     setReviewSummaryOpen(true);
@@ -393,7 +389,7 @@ export function ConversationList({
           <DialogHeader><DialogTitle>Estados pendientes de actualización</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
             <div className="flex items-center gap-2"><span aria-hidden="true" className="crm-review-heartbeat size-3 rounded-full bg-amber-500"/><strong className="text-2xl tabular-nums">{reviewIds.size}</strong><span>{reviewIds.size===1?"cliente pendiente":"clientes pendientes"}</span></div>
-            <p className="text-muted-foreground">Actualizá o confirmá la etapa comercial. Los estados abiertos vuelven a requerir revisión en 24 horas.</p>
+            <p className="text-muted-foreground">Solo se incluyen clientes con 48 horas o más sin revisar su etapa. Actualizá o confirmá el estado; el aviso de pendientes se repite cada 24 horas.</p>
             {activeReviewCount>0&&<button type="button" className="w-full rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground" onClick={()=>showReviewList(false)}>Revisar chats ({activeReviewCount})</button>}
             {archivedReviewCount>0&&<button type="button" className="w-full rounded-md border px-3 py-2" onClick={()=>showReviewList(true)}>Revisar archivados ({archivedReviewCount})</button>}
             <button type="button" className="w-full rounded-md border px-3 py-2 text-muted-foreground" onClick={()=>setReviewSummaryOpen(false)}>Cerrar por ahora</button>
@@ -719,13 +715,7 @@ function ConversationItem({
                 {conversation.unread_count}
               </span>
             )}
-            <span
-              className={cn(
-                "h-2 w-2 rounded-full",
-                STATUS_COLORS[conversation.status]
-              )}
-              title={conversation.status}
-            />
+            {reviewDue && <span className="crm-review-heartbeat h-2 w-2 shrink-0 rounded-full bg-amber-500" role="img" aria-label="Revisar estado: 48 horas sin actualizar" title="Revisar estado: 48 horas sin actualizar"/>}
           </div>
         </div>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
@@ -733,7 +723,7 @@ function ConversationItem({
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
             <span className="truncate">{salesStage?.name ?? "Sin estado"}</span>
           </span>
-          {reviewDue && <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground"><span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>Revisar estado</span>}
+          {reviewDue && <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground">Revisar estado</span>}
           {assigneeName && <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-foreground" title={assigneeName}><span className="truncate">{assigneeName}</span></span>}
         </div>
         {!assigneeName && !conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}

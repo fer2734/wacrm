@@ -1,8 +1,8 @@
 import {describe,it,expect} from "vitest";
-import {needsStageReview,STAGE_REVIEW_MS} from "./stage-review";
+import {needsStageReview,STAGE_REVIEW_MS,STAGE_REVIEW_NOTICE_MS} from "./stage-review";
 const at="2026-12-02T12:00:00Z", start=Date.parse(at);
 describe("internal commercial stage review",()=>{
- it("waits a full 24 hours",()=>{expect(STAGE_REVIEW_MS).toBe(24*60*60*1000);expect(needsStageReview("Nuevo",at,start+STAGE_REVIEW_MS-1)).toBe(false);expect(needsStageReview("Nuevo",at,start+STAGE_REVIEW_MS)).toBe(true);});
+ it("waits a full 48 hours",()=>{expect(STAGE_REVIEW_MS).toBe(48*60*60*1000);expect(STAGE_REVIEW_NOTICE_MS).toBe(24*60*60*1000);expect(needsStageReview("Interesado",at,start+24*60*60*1000)).toBe(false);expect(needsStageReview("Nuevo",at,start+STAGE_REVIEW_MS-1)).toBe(false);expect(needsStageReview("Nuevo",at,start+STAGE_REVIEW_MS)).toBe(true);});
  it.each(["No interesado","Venta cerrada"," VENTA CERRADA ","Venta concretada","Ganado","Ganada","Won"])("never reminds for %s",stage=>expect(needsStageReview(stage,at,start+10*STAGE_REVIEW_MS)).toBe(false));
  it.each(["Tibio","Caliente","Frío","No responde","Seguimiento futuro"])("continues reviewing %s",stage=>expect(needsStageReview(stage,at,start+STAGE_REVIEW_MS)).toBe(true));
  it("ignores missing dates and resumes timing after review",()=>{expect(needsStageReview("Nuevo",null,start)).toBe(false);expect(needsStageReview("Nuevo","invalid",start)).toBe(false);expect(needsStageReview("Nuevo",new Date(start+STAGE_REVIEW_MS).toISOString(),start+STAGE_REVIEW_MS)).toBe(false);});

@@ -67,7 +67,7 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
   finally{setSaving(false);}
  }
  return <div className="crm-stage-row shrink-0 border-b border-border bg-card px-1.5 py-0.5 sm:px-3 sm:py-2">
-  {due&&<div className="mb-1 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5" role="status"><span aria-hidden="true" className="crm-review-heartbeat mt-1 size-2.5 shrink-0 rounded-full bg-amber-500"/><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-foreground">¿En qué estado está el cliente?</p><p className="text-[10px] text-muted-foreground">Seguimiento de 24 h · Solo interno. Elegí una etapa o confirmá la actual.</p></div></div>}
+  {due&&<div className="mb-1 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5" role="status"><span aria-hidden="true" className="crm-review-heartbeat mt-1 size-2.5 shrink-0 rounded-full bg-amber-500"/><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-foreground">¿En qué estado está el cliente?</p><p className="text-[10px] text-muted-foreground">48 h sin actualizar · Solo interno. Elegí una etapa o confirmá la actual.</p></div></div>}
   <div className="flex items-center gap-2">
    <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-foreground sm:text-sm"><GitBranch className="size-3.5 text-primary"/><span>Etapa</span></label>
    {(loading||saving)&&<Loader2 className="size-4 animate-spin" aria-label={t("saving")}/>}
