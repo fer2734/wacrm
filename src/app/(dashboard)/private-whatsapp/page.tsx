@@ -1,6 +1,6 @@
 "use client";
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
-import {ArrowLeft,CalendarClock,Check,ChevronDown,Copy,LockKeyhole,MessageCircle,LogOut,Mic,Paperclip,Pencil,Plus,RefreshCw,Search,Send,Square,Wifi,X} from "lucide-react";
+import {ArrowLeft,Check,ChevronDown,Copy,LockKeyhole,MessageCircle,LogOut,Mic,Paperclip,Pencil,Plus,RefreshCw,Search,Send,Square,Wifi,X} from "lucide-react";
 import {toast} from "sonner";
 import {Dialog,DialogContent,DialogHeader,DialogTitle} from "@/components/ui/dialog";
 import {createClient} from "@/lib/supabase/client";
