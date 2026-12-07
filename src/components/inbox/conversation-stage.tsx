@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { GitBranch, Loader2, Clock } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import type { PipelineStage } from "@/types";
 
 export function ConversationStage({ conversationId, reviewEnabled=true }: { conversationId: string; reviewEnabled?: boolean }) {
  const t=useTranslations("SalesFunnel");
+ const instanceId=useId();
  const supabase=useMemo(()=>createClient(),[]);
  const canEdit=useCan("send-messages");
  const [stages,setStages]=useState<PipelineStage[]>([]);
@@ -42,12 +43,16 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
   };
   const refresh=()=>{if(document.visibilityState==="visible")void sync();};
   void sync();
-  const channel=supabase.channel("chat-stage-"+conversationId).on("postgres_changes",{event:"*",schema:"public",table:"deals",filter:"conversation_id=eq."+conversationId},refresh).subscribe();
+  // The open conversation and its context menu can render this control simultaneously.
+  // A shared channel topic would attempt to register listeners on an already-subscribed channel.
+  const channel=reviewEnabled?supabase.channel("chat-stage-"+conversationId+"-"+instanceId):null;
+  if(channel){try{channel.on("postgres_changes",{event:"*",schema:"public",table:"deals",filter:"conversation_id=eq."+conversationId},refresh).subscribe();}catch(error){console.warn("Stage realtime unavailable; polling remains active",error);}}
+
   const timer=window.setInterval(()=>{setNow(Date.now());refresh();},60000);
   document.addEventListener("visibilitychange",refresh);
   window.addEventListener("wacrm:sales-stage-changed",refresh);
-  return()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);void supabase.removeChannel(channel);};
- },[load,supabase,conversationId]);
+  return()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);if(channel)void supabase.removeChannel(channel);};
+ },[load,supabase,conversationId,instanceId,reviewEnabled]);
  const due=reviewEnabled&&canEdit&&needsStageReview(stages.find(s=>s.id===stageId)?.name,reviewedAt,now);
  async function changeStage(next:string){
   if(!next||saving||!canEdit)return;
