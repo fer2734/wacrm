@@ -385,3 +385,18 @@ html[data-mode="dark"] .crm-internal-note{background:#473b20;color:#fde6a6;borde
 @media (prefers-reduced-motion: reduce) {
   .crm-review-heartbeat { animation: none !important; box-shadow: 0 0 0 2px rgba(245,158,11,.35); }
 }
+
+/* Clearly distinguish the selected conversation without shifting row contents. */
+.crm-inbox-row.crm-inbox-selected,
+.wa-private .wa-chat-row.wa-selected {
+  background: color-mix(in srgb, var(--primary) 13%, var(--card));
+  box-shadow: inset 4px 0 0 var(--primary), inset 0 0 0 1px color-mix(in srgb, var(--primary) 23%, transparent);
+}
+.crm-inbox-row.crm-inbox-selected:hover,
+.wa-private .wa-chat-row.wa-selected:hover {
+  background: color-mix(in srgb, var(--primary) 17%, var(--card));
+}
+html[data-mode="dark"] .crm-inbox-row.crm-inbox-selected,
+html[data-mode="dark"] .wa-private .wa-chat-row.wa-selected {
+  background: color-mix(in srgb, var(--primary) 23%, var(--card));
+}

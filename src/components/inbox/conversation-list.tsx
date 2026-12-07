@@ -680,7 +680,7 @@ function ConversationItem({
       aria-label={`Chat de ${displayName}; mantené presionado para ${isArchived ? "desarchivar" : "archivar"}`}
       className={cn(
         "crm-inbox-row flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
-        isActive && "border-l-2 border-primary bg-muted/70"
+        isActive && "crm-inbox-selected"
       )}
     >
       {/* Avatar */}
