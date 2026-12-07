@@ -19,6 +19,10 @@ const localStage=(c:Chat)=>c.stage_confirmed?c.stage:"Sin estado";
 type PrivateNote={id:string;body:string;audio_path:string|null;created_at:string};
 type Msg={message_id:string;body:string;kind:string;from_me:boolean;has_media:boolean;sent_at:string};
 type Inbox={id:string;name:string;linked_number:string|null};
+type Handoff={accountId:string;userId:string;inboxId:string;phone:string};
+const handoffKey="wacrm:private-handoff";
+const digitsOnly=(p:string|null|undefined)=>(p||"").replace(/\D/g,"");
+const comparablePhone=(p:string|null|undefined)=>digitsOnly(p).replace(/^549(?=\d{10}$)/,"54");
 type Status={pairPhone?:string|null;status?:string;qr?:string|null;code?:string|null;phone?:string|null;syncing?:boolean;syncError?:boolean;historyLimited?:boolean;error?:string};
 const stages=["Sin estado","Nuevo","Contactado","Interesado","Caliente","Tibio","Frío","No responde","Seguimiento futuro","No interesado","Venta cerrada"];
 const display=(p:string|null|undefined)=>(p||"").replace(/^\+?549(?=\d{10}$)/,"");
@@ -49,7 +53,11 @@ function PrivateAudio({path}:{path:string}){
 export default function PrivateWhatsappPage(){
  const {accountId,user}=useAuth(),db=useMemo(()=>createClient(),[]);
  const [inboxes,setInboxes]=useState<Inbox[]>([]),[selectedInbox,setSelectedInbox]=useState(""),[loading,setLoading]=useState(true),[adding,setAdding]=useState(false),[renaming,setRenaming]=useState(false),[draft,setDraft]=useState(""),[saving,setSaving]=useState(false);
- const load=useCallback(async()=>{if(!accountId||!user?.id)return;const {data,error}=await db.from("private_wa_inboxes").select("id,name,linked_number").eq("account_id",accountId).eq("user_id",user.id).order("created_at").order("id");if(error){setLoading(false);return;}const rows=(data||[]) as Inbox[];setInboxes(rows);setSelectedInbox(id=>rows.some(i=>i.id===id)?id:rows[0]?.id||"");setLoading(false);},[db,accountId,user?.id]);
+ const [handoff,setHandoff]=useState<Handoff|null>(null);
+ const finishHandoff=useCallback(()=>{try{sessionStorage.removeItem(handoffKey);}catch{}setHandoff(null);},[]);
+ const load=useCallback(async()=>{if(!accountId||!user?.id)return;const {data,error}=await db.from("private_wa_inboxes").select("id,name,linked_number").eq("account_id",accountId).eq("user_id",user.id).order("created_at").order("id");if(error){setLoading(false);return;}const rows=(data||[]) as Inbox[];setInboxes(rows);
+ let target:Handoff|null=null;try{const raw=sessionStorage.getItem(handoffKey);if(raw){const v=JSON.parse(raw) as Handoff;if(v.accountId===accountId&&v.userId===user.id&&/^\d{10,15}$/.test(v.phone)&&rows.some(i=>i.id===v.inboxId&&i.linked_number))target=v;else sessionStorage.removeItem(handoffKey);}}catch{}
+ if(target){setHandoff(target);setSelectedInbox(target.inboxId);}else setSelectedInbox(id=>rows.some(i=>i.id===id)?id:rows[0]?.id||"");setLoading(false);},[db,accountId,user?.id]);
  useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==="visible")void load();},10000);return()=>clearInterval(timer);},[load]);
  const current=inboxes.find(i=>i.id===selectedInbox);
  async function saveName(){if(!accountId||!user?.id||!draft.trim()||saving)return;setSaving(true);try{
@@ -60,7 +68,7 @@ export default function PrivateWhatsappPage(){
  return <div className="wa-private flex h-full min-h-0 min-w-0 flex-col gap-0">
  <div className="flex shrink-0 items-center gap-1 border-b border-border bg-card p-1.5">
  <MessageCircle className="size-5 shrink-0 text-primary" aria-label="Cuenta de WhatsApp"/>
- <select aria-label="Elegir WhatsApp privado" value={selectedInbox} onChange={e=>{setSelectedInbox(e.target.value);setAdding(false);setRenaming(false);}} className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-xs font-semibold">
+ <select aria-label="Elegir WhatsApp privado" value={selectedInbox} onChange={e=>{finishHandoff();setSelectedInbox(e.target.value);setAdding(false);setRenaming(false);}} className="min-w-0 flex-1 rounded-md border border-input bg-background px-2 py-1.5 text-xs font-semibold">
  {!inboxes.length&&<option value="">{loading?"Cargando…":"Sin bandejas"}</option>}
  {inboxes.map(i=><option key={i.id} value={i.id}>{i.name}{i.linked_number?" · "+display(i.linked_number):""}</option>)}
  </select>
@@ -68,9 +76,10 @@ export default function PrivateWhatsappPage(){
  <button className={actionClass} aria-label="Agregar otro WhatsApp" title="Agregar otro WhatsApp" onClick={()=>{setDraft("WhatsApp "+(inboxes.length+1));setAdding(v=>!v);setRenaming(false);}}><Plus className="size-5"/></button>
  </div>
  {(adding||renaming)&&<form onSubmit={e=>{e.preventDefault();void saveName();}} className="flex shrink-0 gap-1 rounded border border-border bg-card p-2"><input autoFocus value={draft} maxLength={80} onChange={e=>setDraft(e.target.value)} placeholder="Nombre de la bandeja" className="min-w-0 flex-1 rounded border border-input bg-background px-2 text-sm"/><button className={button} disabled={saving||!draft.trim()}>{adding?"Agregar":"Guardar"}</button><button type="button" className={actionClass} aria-label="Cancelar" onClick={()=>{setAdding(false);setRenaming(false);}}><X className="size-4"/></button></form>}
- <div className="min-h-0 flex-1">{current?<PrivateInbox key={current.id} inbox={current} onLinked={load}/>:<p className="p-4 text-center text-sm text-muted-foreground">{loading?"Cargando bandejas…":"Agregá un WhatsApp privado con el botón +."}</p>}</div></div>;
+ <div className="min-h-0 flex-1">{current?<PrivateInbox key={current.id} inbox={current} onLinked={load} handoffPhone={handoff?.inboxId===current.id?handoff.phone:""} onHandoffHandled={finishHandoff}/>:<p className="p-4 text-center text-sm text-muted-foreground">{loading?"Cargando bandejas…":"Agregá un WhatsApp privado con el botón +."}</p>}</div></div>;
 }
-function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>}){
+function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled}:{inbox:Inbox;onLinked:()=>Promise<void>;handoffPhone:string;onHandoffHandled:()=>void}){
+ const [chatsReady,setChatsReady]=useState(false);
  const {accountId,user}=useAuth();const db=useMemo(()=>createClient(),[]);
  const [newChatOpen,setNewChatOpen]=useState(false),[newPhone,setNewPhone]=useState(""),[newText,setNewText]=useState(""),[newSending,setNewSending]=useState(false);
  const [chatLoadError,setChatLoadError]=useState(false),[messageLoadError,setMessageLoadError]=useState(false);
@@ -100,7 +109,7 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
  }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus({status:"disconnected",error:"Servicio temporalmente no disponible"});}finally{polling.current=false;}},[inbox.id,onLinked]);
  const loadChats=useCallback(async()=>{if(!accountId||!user?.id||!linked||chatLoadingRef.current)return;chatLoadingRef.current=true;try{const all:Chat[]=[];
  for(let i=0;i<10000;i+=500){const {data,error:e}=await db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at").match(scope).order("last_message_at",{ascending:false,nullsFirst:false}).order("chat_id").range(i,i+499);if(e)throw e;all.push(...((data||[]) as Chat[]));if(!data||data.length<500)break;}
- setChats(all);setChatLoadError(false);}catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope]);
+ setChats(all);setChatsReady(true);setChatLoadError(false);}catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope]);
  const loadCrmMatches=useCallback(async()=>{if(!linked||!accountId||!user?.id)return;const {data,error}=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id});if(!error&&Array.isArray(data))setCrmMatches(Object.fromEntries((data as CRMMatch[]).map(m=>[m.chat_id,m])));},[db,linked,accountId,user?.id,inbox.id]);
  const loadCrmDetail=useCallback(async()=>{if(!selected||!linked)return;const id=selected;const {data,error}=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:id});if(!error&&currentChatRef.current===id){const next=(data as CRMMatch[]|null)?.[0]??null;setCrmDetail(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,linked,inbox.id]);
  useEffect(()=>{void loadCrmMatches();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmMatches();};const timer=setInterval(refresh,10000);window.addEventListener("wacrm:sales-stage-changed",refresh);document.addEventListener("visibilitychange",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:sales-stage-changed",refresh);document.removeEventListener("visibilitychange",refresh);};},[loadCrmMatches]);
@@ -117,7 +126,7 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);
  useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},7000);return()=>clearInterval(id);},[loadNotes]);
  useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();const id=setInterval(()=>{if(document.visibilityState==="visible")void fetchMessages();},5000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
- useEffect(()=>{setSelected("");setMessages([]);setChats([]);},[linked]);
+ useEffect(()=>{setSelected("");setMessages([]);setChats([]);setChatsReady(false);},[linked]);
  useEffect(()=>{const onBack=()=>{setSelected("");setMessages([]);};window.addEventListener("popstate",onBack);return()=>window.removeEventListener("popstate",onBack);},[]);
  useEffect(()=>{if(!selected&&listScroll.current)listScroll.current.scrollTop=listTop.current;},[selected]);
  useLayoutEffect(()=>{const el=scroll.current;if(!el)return;const anchor=scrollAnchor.current;if(anchor){el.scrollTop=el.scrollHeight-anchor.height+anchor.top;scrollAnchor.current=null;}else if(follow.current)el.scrollTop=el.scrollHeight;},[messages,privateNotes,crmDetail?.notes]);
@@ -145,6 +154,15 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
   }catch(e){toast.error(e instanceof Error?e.message:"No se pudo iniciar la conversación");}finally{setNewSending(false);}
  }
  function open(c:Chat){window.getSelection()?.removeAllRanges();if(recording||busy){toast.error("Terminá la operación actual antes de cambiar de chat");return;}recordTarget.current=null;setEditingNote(null);if(listScroll.current)listTop.current=listScroll.current.scrollTop;if(!selected)window.history.pushState({privateChat:true},"",window.location.href);setSelected(c.chat_id);setMessages([]);setLimit(60);setText("");setNote("");setNoteMode(false);setSummaryOpen(false);setNotesOpen(false);setEditing(false);setRecorded(null);follow.current=true;if(connected&&c.unread_count)void call("read",{linkedNumber:linked,chatId:c.chat_id}).then(loadChats).catch(()=>{});}
+ useEffect(()=>{
+  if(!handoffPhone||!chatsReady||busy||recording||newSending)return;
+  const exact=chats.filter(c=>digitsOnly(c.phone)===handoffPhone||c.chat_id===handoffPhone+"@c.us");
+  const equivalent=chats.filter(c=>comparablePhone(c.phone)===comparablePhone(handoffPhone));
+  const existing=exact.length===1?exact[0]:exact.length===0&&equivalent.length===1?equivalent[0]:undefined;
+  if(existing){setArchived(existing.archived);setSearch("");open(existing);onHandoffHandled();return;}
+  if(exact.length>1||equivalent.length>1){setSearch(display(handoffPhone));toast.error("Hay más de un chat con ese número. Elegí el correcto.");onHandoffHandled();return;}
+  setNewPhone(handoffPhone);setNewText("");setNewChatOpen(true);onHandoffHandled();
+ });
  function back(){window.getSelection()?.removeAllRanges();if(recording||busy){toast.error("Terminá la operación actual");return;}if(window.history.state?.privateChat)window.history.back();else{setSelected("");setMessages([]);}}
  async function patch(values:Record<string,unknown>){if(!active)return false;const {error:e}=await db.from("private_wa_chats").update(values).match({...scope,chat_id:active.chat_id});if(e){toast.error("No se pudo guardar");return false;}setChats(a=>a.map(c=>c.chat_id===active.chat_id?{...c,...values}:c));return true;}
  async function changeStage(value:string){
@@ -202,6 +220,7 @@ function PrivateInbox({inbox,onLinked}:{inbox:Inbox;onLinked:()=>Promise<void>})
   {chatLoadError&&<p role="alert" className="px-2 py-1 text-xs text-amber-600">No se pudo actualizar la lista. Se conservan los datos anteriores. <button className="underline" onClick={()=>void loadChats()}>Reintentar</button></p>}
   {status.historyLimited&&<p role="status" className="px-2 py-1 text-xs text-amber-600">El historial disponible puede superar el límite de importación. Se conservan los mensajes ya guardados.</p>}
   {status.syncError&&<p className="px-2 py-1 text-xs text-amber-600">Sincronización incompleta; se reintentará automáticamente.</p>}
+  {handoffPhone&&!chatsReady&&<p role="status" className="px-2 py-1 text-xs text-muted-foreground">Buscando el cliente en tu WhatsApp privado…</p>}
   <div className="border-b border-border px-2 py-1.5"><button type="button" className="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-2 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50" disabled={!connected||busy||recording||newSending} onClick={()=>setNewChatOpen(true)}><MessageCircle className="size-4"/> Nueva conversación</button></div>
   <div className="flex items-center gap-1 border-b border-border p-2"><Search className="size-4 text-muted-foreground"/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar nombre o teléfono" className="min-w-0 flex-1 bg-transparent text-xs outline-none"/><button className={button} onClick={()=>setArchived(v=>!v)}>{archived?"Bandeja":"Archivados"}</button></div>
   <div ref={listScroll} className="min-h-0 flex-1 overflow-y-auto">{!rows.length?<p className="p-4 text-center text-xs text-muted-foreground">{status.syncing?"Importando chats…":"Sin conversaciones"}</p>:rows.map(c=><div role="button" tabIndex={0} key={c.chat_id} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();open(c);}}} onPointerDown={e=>{clearPress();pressConsumed.current=false;if(e.pointerType==="touch"||e.pointerType==="pen"){pressOrigin.current={x:e.clientX,y:e.clientY};pressTimer.current=setTimeout(()=>{pressConsumed.current=true;setMenuChat(c);},550);}}} onPointerMove={e=>{if(Math.hypot(e.clientX-pressOrigin.current.x,e.clientY-pressOrigin.current.y)>10)clearPress();}} onPointerUp={clearPress} onPointerCancel={clearPress} onPointerLeave={clearPress} onClick={()=>{if(pressConsumed.current){pressConsumed.current=false;return;}open(c);}} onContextMenu={e=>{e.preventDefault();clearPress();pressConsumed.current=true;window.getSelection()?.removeAllRanges();setMenuChat(c);}} className={"wa-chat-row w-full border-b border-border px-3 py-2 text-left hover:bg-muted "+(selected===c.chat_id?"wa-selected":"")}><div className="flex flex-wrap items-center gap-x-1 gap-y-0"><span className="min-w-0 flex-1 truncate text-sm font-semibold">{title(c)}</span>{c.phone&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">{display(c.phone)}<button type="button" className="inline-flex size-7 items-center justify-center text-primary" aria-label="Copiar teléfono" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(display(c.phone)).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}<span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullChatDate(c.last_message_at)}>{chatListDate(c.last_message_at,new Date(now))}</span></div><div className="flex gap-2 text-xs text-muted-foreground"><span className="min-w-0 flex-1 truncate">{messagePreview(c.last_message)}</span>{c.unread_count>0&&<span className="font-semibold text-primary">{c.unread_count}</span>}</div><div className="mt-1 flex flex-wrap gap-1">{c.labels.map(l=><span key={l.id} className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px]"><span className="size-2 rounded-full" style={{background:l.color||"var(--primary)"}}/>{l.name}</span>)}<StageBadge name={crmMatches[c.chat_id]?(crmMatches[c.chat_id].stage_name||"Sin estado"):localStage(c)}/>{crmMatches[c.chat_id]&&<span className="wa-crm-tag rounded px-1.5 py-0.5 text-[10px] font-semibold">CRM Valle</span>}{(crmMatches[c.chat_id]?needsStageReview(crmMatches[c.chat_id].stage_name,crmMatches[c.chat_id].reviewed_at,now):localStage(c)!=="Sin estado"&&needsStageReview(c.stage,c.stage_reviewed_at,now))&&<span className="text-[10px] text-amber-600">Revisar estado</span>}</div></div>)}</div>

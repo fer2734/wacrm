@@ -96,6 +96,26 @@ export function ConversationList({
   const [showArchives, setShowArchives] = useState(false);
   const [menuConversation, setMenuConversation] = useState<Conversation | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  const [privateChoices,setPrivateChoices]=useState<{id:string;name:string;linked_number:string|null}[]>([]);
+  const [privateLoading,setPrivateLoading]=useState(false);
+  useEffect(()=>{setPrivateChoices([]);},[menuConversation?.id]);
+  function goPrivate(inboxId:string){
+    const phone=menuConversation?.contact?.phone?.replace(/\D/g,"")||"";
+    if(!user?.id||!accountId||menuConversation?.assigned_agent_id!==user.id||!/^\d{10,15}$/.test(phone))return;
+    try{sessionStorage.setItem("wacrm:private-handoff",JSON.stringify({accountId,userId:user.id,inboxId,phone}));}
+    catch{toast.error("No se pudo abrir la bandeja privada");return;}
+    setMenuConversation(null);router.push("/private-whatsapp");
+  }
+  async function choosePrivate(){
+    if(!user?.id||!accountId||menuConversation?.assigned_agent_id!==user.id||privateLoading)return;
+    setPrivateLoading(true);
+    try{const {data,error}=await createClient().from("private_wa_inboxes").select("id,name,linked_number").eq("account_id",accountId).eq("user_id",user.id).order("created_at");
+      if(error)throw error;
+      const choices=(data??[]).filter(i=>!!i.linked_number);
+      if(!choices.length){toast.error("Primero vinculá tu WhatsApp privado");return;}
+      if(choices.length===1)goPrivate(choices[0].id);else setPrivateChoices(choices);
+    }catch{toast.error("No se pudieron consultar tus bandejas privadas");}finally{setPrivateLoading(false);}
+  }
 
   useEffect(() => {
     if (!user?.id || !accountId) return;
@@ -555,6 +575,10 @@ export function ConversationList({
           <DialogHeader><DialogTitle>Opciones del chat</DialogTitle></DialogHeader>
           <p className="truncate text-sm font-medium text-foreground">{displayPhone(menuConversation?.contact?.name || menuConversation?.contact?.phone) || "Cliente"}</p>
           {menuConversation && canSend && <ConversationStage key={"menu-"+menuConversation.id} conversationId={menuConversation.id} reviewEnabled={false}/>}
+          {canSend&&user?.id&&menuConversation?.assigned_agent_id===user.id&&/^\d{10,15}$/.test(menuConversation?.contact?.phone?.replace(/\D/g,"")||"")&&<div className="space-y-1">
+            <button type="button" disabled={privateLoading} className="min-h-11 w-full rounded-lg border border-primary/30 px-3 text-sm font-semibold text-primary hover:bg-muted disabled:opacity-50" onClick={()=>void choosePrivate()}>{privateLoading?"Cargando tus WhatsApp…":"Abrir en WhatsApp privado"}</button>
+            {privateChoices.length>1&&<div className="space-y-1"><p className="text-xs text-muted-foreground">Elegí desde qué número responder:</p>{privateChoices.map(i=><button key={i.id} type="button" className="block w-full rounded border px-2 py-2 text-left text-xs hover:bg-muted" onClick={()=>goPrivate(i.id)}>{i.name} · +{i.linked_number}</button>)}</div>}
+          </div>}
           {menuConversation?.contact?.phone && <button type="button" className="rounded border p-2 text-xs" onClick={()=>void navigator.clipboard.writeText(displayPhone(menuConversation.contact?.phone)).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"))}>Copiar teléfono</button>}
           <button type="button" disabled={archiveBusy}
             className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border px-3 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
