@@ -1,5 +1,5 @@
 export const STAGE_REVIEW_MS=48*60*60*1000;
-export const STAGE_REVIEW_NOTICE_MS=24*60*60*1000;
+export const STAGE_REVIEW_NOTICE_MS=STAGE_REVIEW_MS;
 export function needsStageReview(stageName:string|null|undefined, reviewedAt:string|null|undefined, now=Date.now()):boolean {
  if(!stageName||!reviewedAt)return false;
  const name=stageName.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();

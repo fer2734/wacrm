@@ -389,7 +389,7 @@ export function ConversationList({
           <DialogHeader><DialogTitle>Estados pendientes de actualización</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
             <div className="flex items-center gap-2"><span aria-hidden="true" className="crm-review-heartbeat size-3 rounded-full bg-amber-500"/><strong className="text-2xl tabular-nums">{reviewIds.size}</strong><span>{reviewIds.size===1?"cliente pendiente":"clientes pendientes"}</span></div>
-            <p className="text-muted-foreground">Solo se incluyen clientes con 48 horas o más sin revisar su etapa. Actualizá o confirmá el estado; el aviso de pendientes se repite cada 24 horas.</p>
+            <p className="text-muted-foreground">Solo se incluyen clientes con 48 horas o más sin revisar su etapa. Actualizá o confirmá el estado; el aviso de pendientes se repite cada 48 horas.</p>
             {activeReviewCount>0&&<button type="button" className="w-full rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground" onClick={()=>showReviewList(false)}>Revisar chats ({activeReviewCount})</button>}
             {archivedReviewCount>0&&<button type="button" className="w-full rounded-md border px-3 py-2" onClick={()=>showReviewList(true)}>Revisar archivados ({archivedReviewCount})</button>}
             <button type="button" className="w-full rounded-md border px-3 py-2 text-muted-foreground" onClick={()=>setReviewSummaryOpen(false)}>Cerrar por ahora</button>
