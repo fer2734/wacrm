@@ -24,7 +24,7 @@ const handoffKey="wacrm:private-handoff";
 const digitsOnly=(p:string|null|undefined)=>(p||"").replace(/\D/g,"");
 const comparablePhone=(p:string|null|undefined)=>digitsOnly(p).replace(/^549(?=\d{10}$)/,"54");
 type Status={pairPhone?:string|null;status?:string;qr?:string|null;code?:string|null;phone?:string|null;syncing?:boolean;syncError?:boolean;historyLimited?:boolean;error?:string};
-const stages=["Sin estado","Nuevo","No responde","WhatsApp enviado, sin respuesta","Contactado","Llamar más tarde / Agendado","Interesado","Próximo a Cierre","Seguimiento futuro","Venta cerrada","No interesado"];
+const stages=["Sin estado","Nuevo","No responde","WhatsApp enviado, sin respuesta","No responde mensajes y corta llamada","Contactado","Llamar más tarde / Agendado","Interesado","Próximo a Cierre","Seguimiento futuro","Venta cerrada","No interesado"];
 const display=(p:string|null|undefined)=>(p||"").replace(/^\+?549(?=\d{10}$)/,"");
 const title=(c:Chat)=>c.alias||c.name||display(c.phone)||"Contacto";
 const time=chatTime;
