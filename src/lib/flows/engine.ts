@@ -421,7 +421,7 @@ async function sendButtonsAndSuspend(
     accountId: run.account_id,
     userId: run.user_id,
     conversationId: run.conversation_id!,
-          stopWhenAssigned: true,
+          stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
     contactId: run.contact_id!,
     bodyText: interpolateVars(cfg.text, run.vars),
     headerText: interpolateOptionalVars(cfg.header_text, run.vars),
@@ -463,7 +463,7 @@ async function sendListAndSuspend(
     accountId: run.account_id,
     userId: run.user_id,
     conversationId: run.conversation_id!,
-          stopWhenAssigned: true,
+          stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
     contactId: run.contact_id!,
     bodyText: interpolateVars(cfg.text, run.vars),
     buttonLabel: interpolateVars(cfg.button_label, run.vars),
@@ -510,11 +510,18 @@ async function executeHandoff(
     // Early handoffs bypass that node and need their own customer-facing notice.
     if (node.node_key !== "handoff" && run.contact_id) {
       try {
-        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,text:"¡Gracias por comunicarte con Valle Automotores! Un asesor continuará la atención para ayudarte con tu consulta. Puede escribirte desde otro número."});
+        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,idleResumeRunId:run.end_reason==="idle_resumed"?run.id:undefined,text:"¡Gracias por comunicarte con Valle Automotores! Un asesor continuará la atención para ayudarte con tu consulta. Puede escribirte desde otro número."});
         await logEvent(db,run.id,"message_sent",node.node_key,{reason:"handoff_notice"});
       } catch (err) {
         await logEvent(db,run.id,"error",node.node_key,{reason:"handoff_notice_failed",detail:err instanceof Error?err.message:String(err)});
       }
+    }
+    if(run.end_reason==="idle_resumed"){
+      // Assignment already happened; retain the same advisor and enrich the summary.
+      const {error:summaryError}=await db.from("conversations").update({ai_handoff_summary:summary}).eq("id",run.conversation_id).eq("account_id",run.account_id);
+      if(summaryError)throw new Error(summaryError.message);
+      await endRun(db,run.id,"handed_off","idle_resume_completed");
+      return;
     }
     const { data: assignedAgent, error } = await db.rpc("assign_next_sales_agent", { p_account_id: run.account_id, p_conversation_id: run.conversation_id, p_summary: summary });
     if (error) throw new Error(error.message);
@@ -685,7 +692,7 @@ async function advanceFromNodeKey(
           accountId: run.account_id,
     userId: run.user_id,
           conversationId: run.conversation_id!,
-          stopWhenAssigned: true,
+          stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
           contactId: run.contact_id!,
           text: interpolateVars(cfg.text, run.vars),
         });
@@ -711,7 +718,7 @@ async function advanceFromNodeKey(
           accountId: run.account_id,
     userId: run.user_id,
           conversationId: run.conversation_id!,
-          stopWhenAssigned: true,
+          stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
           contactId: run.contact_id!,
           kind: cfg.media_type,
           link: cfg.media_url,
@@ -745,7 +752,7 @@ async function advanceFromNodeKey(
           accountId: run.account_id,
     userId: run.user_id,
           conversationId: run.conversation_id!,
-          stopWhenAssigned: true,
+          stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
           contactId: run.contact_id!,
           text: interpolateVars(cfg.prompt_text, run.vars),
         });
@@ -1011,6 +1018,32 @@ async function closeActiveRun(
 // Public entry point — the webhook calls this on every inbound.
 // ============================================================
 
+// A late response may resume only an idle handoff, never a manual/human handoff.
+async function resumeIdleSalesReply(db: AdminClient, input: DispatchInboundInput): Promise<FlowRunRow | null> {
+  const {data,error}=await db.from("flow_runs").select("*").eq("account_id",input.accountId).eq("contact_id",input.contactId).eq("conversation_id",input.conversationId).eq("status","handed_off").eq("end_reason","idle_after_reminder").order("started_at",{ascending:false}).limit(1);
+  if(error||!data?.length)return null;
+  const run=data[0] as FlowRunRow;
+  const nodes=await loadAllNodes(db,run.flow_id);
+  const node=nodes.get(run.current_node_key??"");
+  if(!node)return null;
+  let valid=false;
+  if(input.message.kind==="interactive_reply") valid=!!matchReplyId(node,input.message.reply_id);
+  else if(node.node_type==="collect_input"){
+    const cfg=node.config as unknown as CollectInputNodeConfig;
+    valid=validateSalesAnswer(cfg.var_key,input.message.text).kind==="accept";
+  }else if(node.node_type==="send_buttons"||node.node_type==="send_list"){
+    const cfg=node.config as unknown as SendButtonsNodeConfig & SendListNodeConfig;
+    const options=node.node_type==="send_buttons"?cfg.buttons??[]:(cfg.sections??[]).flatMap(s=>s.rows??[]);
+    const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
+    const answer=norm(input.message.text);
+    valid=options.some(o=>norm(o.reply_id)===answer||norm(o.title)===answer);
+  }
+  if(!valid)return null;
+  const {data:resumed,error:resumeError}=await db.rpc("resume_idle_sales_run",{p_run:run.id,p_account:input.accountId,p_conversation:input.conversationId});
+  if(resumeError){console.error("[flows] late reply resume:",resumeError.message);return null;}
+  return (resumed?.[0] as FlowRunRow|undefined)??null;
+}
+
 export async function dispatchInboundToFlows(
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
 ): Promise<DispatchInboundResult> {
@@ -1019,12 +1052,23 @@ export async function dispatchInboundToFlows(
   try {
     const { data: human, error: humanError } = await db.from("conversations").select("assigned_agent_id,ai_autoreply_disabled").eq("id", input.conversationId).eq("account_id",input.accountId).maybeSingle();
     if (humanError) return { consumed: true, outcome: "run_error" };
-    if (human?.assigned_agent_id || human?.ai_autoreply_disabled) return { consumed: true, outcome: "handed_off" };
-    const activeRun = await loadActiveRunForContact(
-      db,
-      input.accountId,
-      input.contactId,
-    );
+    let activeRun:FlowRunRow|null=null;
+    if(human?.assigned_agent_id||human?.ai_autoreply_disabled){
+      // Explicitly disabled unassigned chats and human-managed chats stay disabled.
+      if(!human.assigned_agent_id)return {consumed:true,outcome:"handed_off"};
+      // Only a matching, recent idle run is eligible; SQL checks human activity and ownership.
+      activeRun=await loadActiveRunForContact(db,input.accountId,input.contactId);
+      if(activeRun){
+        if(activeRun.end_reason!=="idle_resumed"||activeRun.conversation_id!==input.conversationId)return {consumed:true,outcome:"handed_off"};
+        const {data:allowed,error}=await db.rpc("sales_idle_resume_allowed",{p_run:activeRun.id,p_account:input.accountId,p_conversation:input.conversationId});
+        if(error||!allowed){await endRun(db,activeRun.id,"handed_off","human_took_over");return {consumed:true,outcome:"handed_off"};}
+      }else{
+        activeRun=await resumeIdleSalesReply(db,input);
+        if(!activeRun)return {consumed:true,outcome:"handed_off"};
+      }
+    }else{
+      activeRun=await loadActiveRunForContact(db,input.accountId,input.contactId);
+    }
 
     // Idempotency — only matters if there's already a run for this
     // contact. For new runs, the partial unique index catches duplicate
@@ -1142,6 +1186,8 @@ async function handleReplyForActiveRun(
         const outcome = await advanceFromNodeKey(db, run, vehicleTarget, nodes);
         return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
       }
+      // A second tap on the old vehicle menu must not repeat or overwrite the current question.
+      if(message.kind==="interactive_reply")return {consumed:true,flow_run_id:run.id,outcome:"duplicate_inbound_ignored"};
       return repromptSalesAnswer(db, run, currentNode, nodes);
     }
     if (message.kind === "text") {
@@ -1280,7 +1326,7 @@ async function handleReplyForActiveRun(
           accountId: run.account_id,
           userId: run.user_id,
           conversationId: run.conversation_id!,
-          stopWhenAssigned: true,
+          stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
           contactId: run.contact_id!,
           text: interpolateVars(cfg.prompt_text, run.vars),
         });

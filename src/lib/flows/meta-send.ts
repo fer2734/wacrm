@@ -70,6 +70,7 @@ interface SendTextEngineArgs {
   userId: string
   conversationId: string
   stopWhenAssigned?: boolean
+  idleResumeRunId?: string
   contactId: string
   text: string
   /** Marks the persisted message row `ai_generated = true` so the inbox
@@ -125,7 +126,7 @@ export async function engineSendText(
   )
 
   const attempt = async (phone: string): Promise<string> => {
-    if (args.stopWhenAssigned || args.aiGenerated) await assertBotCanSend(db, args.accountId, args.conversationId)
+    if (args.stopWhenAssigned || args.aiGenerated) await assertBotCanSend(db, args.accountId, args.conversationId, args.idleResumeRunId)
     const r = await sendTextMessage({
       phoneNumberId,
       accessToken,
@@ -188,6 +189,7 @@ interface SendMediaEngineArgs {
   userId: string
   conversationId: string
   stopWhenAssigned?: boolean
+  idleResumeRunId?: string
   contactId: string
   kind: MediaKind
   /** Public URL Meta fetches at send time. */
@@ -241,7 +243,7 @@ export async function engineSendMedia(
   )
 
   const attempt = async (phone: string): Promise<string> => {
-    if (args.stopWhenAssigned) await assertBotCanSend(db, args.accountId, args.conversationId)
+    if (args.stopWhenAssigned) await assertBotCanSend(db, args.accountId, args.conversationId, args.idleResumeRunId)
     const r = await sendMediaMessage({
       phoneNumberId,
       accessToken,
@@ -311,6 +313,7 @@ interface SendInteractiveButtonsEngineArgs {
   userId: string
   conversationId: string
   stopWhenAssigned?: boolean
+  idleResumeRunId?: string
   contactId: string
   bodyText: string
   buttons: InteractiveButton[]
@@ -323,6 +326,7 @@ interface SendInteractiveListEngineArgs {
   userId: string
   conversationId: string
   stopWhenAssigned?: boolean
+  idleResumeRunId?: string
   contactId: string
   bodyText: string
   buttonLabel: string
@@ -400,7 +404,7 @@ async function sendInteractiveViaMeta(
   )
 
   const attempt = async (phone: string): Promise<string> => {
-    if (input.stopWhenAssigned) await assertBotCanSend(db, input.accountId, input.conversationId)
+    if (input.stopWhenAssigned) await assertBotCanSend(db, input.accountId, input.conversationId, input.idleResumeRunId)
     if (input.kind === 'buttons') {
       const r = await sendInteractiveButtons({
         phoneNumberId,
@@ -506,7 +510,12 @@ async function sendInteractiveViaMeta(
   return { whatsapp_message_id: waMessageId }
 }
 
-async function assertBotCanSend(db: ReturnType<typeof supabaseAdmin>, accountId: string, conversationId: string) {
+async function assertBotCanSend(db: ReturnType<typeof supabaseAdmin>, accountId: string, conversationId: string, idleResumeRunId?:string) {
+  if(idleResumeRunId){
+    const {data,error}=await db.rpc("sales_idle_resume_allowed",{p_run:idleResumeRunId,p_account:accountId,p_conversation:conversationId});
+    if(!error&&data===true)return;
+    throw new Error("Bot stopped: advisor has taken over or idle resume expired");
+  }
   const { data, error } = await db.from('conversations').select('assigned_agent_id,ai_autoreply_disabled').eq('id',conversationId).eq('account_id',accountId).maybeSingle();
   if (error || !data || data.assigned_agent_id || data.ai_autoreply_disabled) throw new Error('Bot stopped: conversation belongs to a human');
 }

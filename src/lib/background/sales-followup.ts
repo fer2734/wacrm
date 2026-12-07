@@ -7,6 +7,7 @@ function reminderText(run:IdleRun,original:string):string{
  if(key==='auto_modelo'||key==='camioneta_modelo')return 'No hace falta que tengas un modelo definido. Decinos cuál te interesa o respondé NO LO SÉ y seguimos con tu presupuesto.';
  if(key==='auto_anios'||key==='camioneta_anios')return 'Si no tenés un año definido, no hay problema. ¿Buscás un 0 km, un usado de algún año en particular o te da igual? Podés responder NO LO SÉ.';
  if(key==='cuota')return 'Podemos orientarte según lo que puedas pagar, sin compromiso. ¿Qué importe mensual te quedaría cómodo?';
+ if(key==='vehicle')return '¿Qué vehículo te interesa financiar? Elegí una opción para continuar.';
  return '¿Seguimos? Con este dato podemos orientarte mejor.\n\n'+original;
 }
 async function processReminders(){
