@@ -137,6 +137,7 @@ export function ConversationList({
     setArchiveBusy(false);
     if(result.error && !(archive && result.error.code === "23505")){ console.error("[conversation-archives]", result.error.code, result.error.message); toast.error(archive ? "No se pudo archivar" : "No se pudo desarchivar");return; }
     setArchivedIds(prev => {const next=new Set(prev);if(archive) next.add(conv.id);else next.delete(conv.id);return next;});
+    window.dispatchEvent(new Event("wacrm:conversation-archive-changed"));
     setMenuConversation(null);
     toast.success(archive ? "Chat archivado" : "Chat recuperado");
   }, [user?.id,accountId,archiveBusy]);
@@ -306,10 +307,8 @@ export function ConversationList({
     return m;
   }, [tags]);
 
-  const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now)).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now]);
-  const archivedReviewCount=conversations.filter(conv=>reviewIds.has(conv.id)&&archivedIds.has(conv.id)).length;
-  const activeReviewCount=reviewIds.size-archivedReviewCount;
-  const reviewCount=showArchives?archivedReviewCount:activeReviewCount;
+  const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>archivesLoaded && canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now,archivedIds.has(conv.id))).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now,archivedIds,archivesLoaded]);
+  const reviewCount=reviewIds.size;
   useEffect(()=>{
     if(!stageReady||stageError||!archivesLoaded||!user?.id||!accountId||reviewIds.size===0||document.visibilityState!=="visible")return;
     const key="wacrm:stage-review-notice:"+accountId+":"+user.id;
@@ -320,8 +319,8 @@ export function ConversationList({
     try{localStorage.setItem(key,String(now));}catch{}
     setReviewSummaryOpen(true);
   },[stageReady,stageError,archivesLoaded,user?.id,accountId,reviewIds.size,now]);
-  function showReviewList(archives:boolean){
-    setShowArchives(archives);setReviewOnly(true);setStageFilter("all");setAssigneeFilter("all");
+  function showReviewList(){
+    setShowArchives(false);setReviewOnly(true);setStageFilter("all");setAssigneeFilter("all");
     setSearch("");setSelectedTagIds([]);setSelectedCompany(null);setReviewSummaryOpen(false);
   }
   const filtered = useMemo(() => {
@@ -349,7 +348,7 @@ export function ConversationList({
       });
     }
 
-    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (!reviewOnly || reviewIds.has(conv.id)));
+    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (showArchives || !reviewOnly || reviewIds.has(conv.id)));
   }, [conversations, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
@@ -389,9 +388,8 @@ export function ConversationList({
           <DialogHeader><DialogTitle>Estados pendientes de actualización</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
             <div className="flex items-center gap-2"><span aria-hidden="true" className="crm-review-heartbeat size-3 rounded-full bg-amber-500"/><strong className="text-2xl tabular-nums">{reviewIds.size}</strong><span>{reviewIds.size===1?"cliente pendiente":"clientes pendientes"}</span></div>
-            <p className="text-muted-foreground">Solo se incluyen clientes con 48 horas o más sin revisar su etapa. Actualizá o confirmá el estado; el aviso de pendientes se repite cada 48 horas.</p>
-            {activeReviewCount>0&&<button type="button" className="w-full rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground" onClick={()=>showReviewList(false)}>Revisar chats ({activeReviewCount})</button>}
-            {archivedReviewCount>0&&<button type="button" className="w-full rounded-md border px-3 py-2" onClick={()=>showReviewList(true)}>Revisar archivados ({archivedReviewCount})</button>}
+            <p className="text-muted-foreground">Solo se incluyen chats activos con 48 horas o más sin revisar su etapa. Actualizá o confirmá el estado; el aviso de pendientes se repite cada 48 horas.</p>
+            {reviewCount>0&&<button type="button" className="w-full rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground" onClick={showReviewList}>Revisar chats ({reviewCount})</button>}
             <button type="button" className="w-full rounded-md border px-3 py-2 text-muted-foreground" onClick={()=>setReviewSummaryOpen(false)}>Cerrar por ahora</button>
           </div>
         </DialogContent>
@@ -427,9 +425,9 @@ export function ConversationList({
         {stageError&&<p role="status" className="text-[11px] text-muted-foreground">No se pudieron actualizar las etapas.</p>}
         {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<p className="text-[11px] text-muted-foreground">{filtered.length} {filtered.length===1?"conversación":"conversaciones"}</p>}
         <div className="flex flex-wrap items-center gap-1">
-          {canSend&&stageReady&&<button type="button" onClick={()=>setReviewSummaryOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 px-2 py-1 text-xs font-semibold">{reviewIds.size>0&&<span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>}Pendientes ({reviewIds.size})</button>}
-          {reviewOnly&&<button type="button" aria-pressed={true} onClick={()=>setReviewOnly(false)} className="rounded-md border border-amber-500 bg-amber-500/15 px-2 py-1 text-xs font-medium">Revisar ({reviewCount}) · Quitar filtro</button>}
-          <button type="button" onClick={() => setShowArchives(x => !x)}
+          {!showArchives&&archivesLoaded&&canSend&&stageReady&&<button type="button" onClick={()=>setReviewSummaryOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 px-2 py-1 text-xs font-semibold">{reviewIds.size>0&&<span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>}Pendientes ({reviewIds.size})</button>}
+          {!showArchives&&reviewOnly&&<button type="button" aria-pressed={true} onClick={()=>setReviewOnly(false)} className="rounded-md border border-amber-500 bg-amber-500/15 px-2 py-1 text-xs font-medium">Revisar ({reviewCount}) · Quitar filtro</button>}
+          <button type="button" onClick={() => {setReviewOnly(false);setShowArchives(x => !x);}}
             aria-pressed={showArchives}
             className={cn("inline-flex min-h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold",showArchives ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-foreground hover:bg-muted")}>
             {showArchives ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}

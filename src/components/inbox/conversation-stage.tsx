@@ -16,24 +16,27 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
  const [stages,setStages]=useState<PipelineStage[]>([]);
  const [stageId,setStageId]=useState("");
  const [reviewedAt,setReviewedAt]=useState<string|null>(null);
+ const [archiveState,setArchiveState]=useState<{id:string;archived:boolean}|null>(null);
  const [now,setNow]=useState(()=>Date.now());
  const [loading,setLoading]=useState(true);
  const [saving,setSaving]=useState(false);
  const [failed,setFailed]=useState(false);
  const load=useCallback(async()=>{
-  const [stageResult,dealResult]=await Promise.all([
+  const [stageResult,dealResult,archiveResult]=await Promise.all([
    supabase.from("pipeline_stages").select("*").order("position"),
-   supabase.from("deals").select("stage_id,pipeline_id,stage_reviewed_at").eq("conversation_id",conversationId).order("created_at").limit(1)
+   supabase.from("deals").select("stage_id,pipeline_id,stage_reviewed_at").eq("conversation_id",conversationId).order("created_at").limit(1),
+   supabase.from("conversation_archives").select("conversation_id").eq("conversation_id",conversationId).limit(1)
   ]);
-  return {stageResult,dealResult};
+  return {stageResult,dealResult,archiveResult};
  },[supabase,conversationId]);
  useEffect(()=>{
   let cancelled=false;let request=0;
   const sync=async()=>{
    const ticket=++request;
    try {
-    const {stageResult,dealResult}=await load();
+    const {stageResult,dealResult,archiveResult}=await load();
     if(cancelled||ticket!==request)return;
+    setArchiveState(archiveResult.error?null:{id:conversationId,archived:!!archiveResult.data?.length});
     if(stageResult.error||dealResult.error){setFailed(true);return;}
     const deal=dealResult.data?.[0];
     setStages((stageResult.data??[]).filter(s=>s.pipeline_id===deal?.pipeline_id));
@@ -51,9 +54,10 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
   const timer=window.setInterval(()=>{setNow(Date.now());refresh();},60000);
   document.addEventListener("visibilitychange",refresh);
   window.addEventListener("wacrm:sales-stage-changed",refresh);
-  return()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);if(channel)void supabase.removeChannel(channel);};
+  window.addEventListener("wacrm:conversation-archive-changed",refresh);
+  return()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("wacrm:conversation-archive-changed",refresh);if(channel)void supabase.removeChannel(channel);};
  },[load,supabase,conversationId,instanceId,reviewEnabled]);
- const due=reviewEnabled&&canEdit&&needsStageReview(stages.find(s=>s.id===stageId)?.name,reviewedAt,now);
+ const due=reviewEnabled&&canEdit&&archiveState?.id===conversationId&&!archiveState.archived&&needsStageReview(stages.find(s=>s.id===stageId)?.name,reviewedAt,now);
  async function changeStage(next:string){
   if(!next||saving||!canEdit)return;
   setSaving(true);
