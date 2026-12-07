@@ -1004,7 +1004,7 @@ export function MessageThread({
     <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3">
+      <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3 lg:flex-col lg:items-stretch lg:gap-1 lg:px-3 lg:py-2">
         <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
@@ -1021,9 +1021,9 @@ export function MessageThread({
           <div className="hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0">
-            <div className="flex min-w-0 flex-1 items-center gap-0.5">
-              <span className="crm-header-name min-w-0 truncate text-sm font-semibold" title={displayName}>{displayName}</span>
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0 lg:flex-col lg:items-start">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 lg:w-full">
+              <span className="crm-header-name min-w-0 truncate text-sm font-semibold lg:whitespace-normal lg:break-words lg:[overflow-wrap:anywhere] lg:text-base" title={displayName}>{displayName}</span>
               <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
                 aria-label="Editar nombre visible" title="Editar nombre visible"
                 className="crm-compact-action flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
@@ -1044,7 +1044,7 @@ export function MessageThread({
           <Badge
             variant="outline"
             className={cn(
-              "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
+              "ml-1 hidden shrink-0 gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
               sessionInfo.expired ? "text-red-400" : "text-primary"
             )}
           >
@@ -1053,7 +1053,7 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 pl-1">
+        <div className="flex shrink-0 items-center gap-2 pl-1 lg:flex-wrap lg:gap-1.5 lg:pl-0">
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
@@ -1122,7 +1122,7 @@ export function MessageThread({
               )}
             >
               <UserPlus className="h-3 w-3" />
-              <span className="hidden sm:inline">{assignLabel}</span>
+              <span className="hidden max-w-40 truncate sm:inline" title={assignLabel}>{assignLabel}</span>
               <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent

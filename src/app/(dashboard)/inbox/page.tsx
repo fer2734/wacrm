@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useCallback, useEffect, useRef } from "react";
+import { Suspense, useState, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
@@ -27,6 +27,25 @@ import {
 // Remembers the agent's show/hide choice for the desktop contact panel
 // across reloads and sessions (device-scoped, like the theme prefs).
 const CONTACT_PANEL_STORAGE_KEY = "wacrm:inbox:contact-panel-open";
+const PANE_WIDTH_KEY = "wacrm:inbox:pane-widths";
+const clampWidth = (value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
+type PaneSide = "list"|"details";
+type PaneWidths = {list:number;details:number};
+const DEFAULT_WIDTHS:PaneWidths={list:300,details:280};
+function PaneDivider({side,width,min,max,onResize}:{side:PaneSide;width:number;min:number;max:number;onResize:(value:number)=>void}){
+  const drag=useRef<{x:number;width:number}|null>(null);
+  const sign=side==="list"?1:-1;
+  const finish=(e:ReactPointerEvent<HTMLDivElement>)=>{drag.current=null;if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);};
+  return <div role="separator" aria-label={side==="list"?"Ajustar ancho de conversaciones":"Ajustar ancho de detalles"} aria-orientation="vertical" aria-valuemin={min} aria-valuemax={max} aria-valuenow={width} tabIndex={0}
+    title="Arrastrá para ajustar el ancho · doble clic para restablecer"
+    className="group relative z-10 hidden h-full w-1.5 shrink-0 cursor-col-resize touch-none select-none bg-border outline-none hover:bg-primary/50 focus-visible:bg-primary lg:block"
+    onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();drag.current={x:e.clientX,width};e.currentTarget.setPointerCapture(e.pointerId);}}
+    onPointerMove={e=>{if(drag.current)onResize(drag.current.width+(e.clientX-drag.current.x)*sign);}}
+    onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={()=>{drag.current=null;}}
+    onDoubleClick={()=>onResize(DEFAULT_WIDTHS[side])}
+    onKeyDown={e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();onResize(width+(e.key==="ArrowRight"?1:-1)*sign*16);}else if(e.key==="Home"||e.key==="End"){e.preventDefault();onResize(e.key==="Home"?min:max);}}}
+  ><span className="pointer-events-none absolute top-1/2 left-1/2 h-10 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded bg-muted-foreground/50 group-hover:bg-primary"/></div>;
+}
 
 // `useSearchParams` (the `?c=<id>` deep link below) requires a Suspense
 // boundary or the production build bails to CSR and errors out. Thin
@@ -82,6 +101,17 @@ function InboxPageInner() {
    * below reconciles to the stored value right after mount instead.
    */
   const [contactPanelOpen, setContactPanelOpen] = useState(true);
+  const [paneWidths,setPaneWidths]=useState<PaneWidths>(DEFAULT_WIDTHS);
+  const [paneReady,setPaneReady]=useState(false);
+  const [availableWidth,setAvailableWidth]=useState(1100);
+  const paneContainerRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    try{const raw=localStorage.getItem(PANE_WIDTH_KEY);if(raw){const v=JSON.parse(raw) as Partial<PaneWidths>;setPaneWidths({list:typeof v.list==="number"&&Number.isFinite(v.list)?clampWidth(v.list,180,560):DEFAULT_WIDTHS.list,details:typeof v.details==="number"&&Number.isFinite(v.details)?clampWidth(v.details,200,560):DEFAULT_WIDTHS.details});}}catch{}
+    setPaneReady(true);
+    const el=paneContainerRef.current;if(!el)return;
+    const observer=new ResizeObserver(()=>setAvailableWidth(el.clientWidth));observer.observe(el);setAvailableWidth(el.clientWidth);return()=>observer.disconnect();
+  },[]);
+  useEffect(()=>{if(paneReady){try{localStorage.setItem(PANE_WIDTH_KEY,JSON.stringify(paneWidths));}catch{}}},[paneWidths,paneReady]);
   useEffect(() => {
     try {
       const stored = localStorage.getItem(CONTACT_PANEL_STORAGE_KEY);
@@ -621,6 +651,14 @@ function InboxPageInner() {
   // it back to the list. On lg+ both panes render side-by-side as
   // before, unchanged.
   const hasActiveConv = !!activeConversation;
+  const showDetails=contactPanelOpen&&!!activeContact;
+  const minList=180,minDetails=200;
+  const minThread=300;
+  const budget=Math.max(minList+(showDetails?minDetails:0),availableWidth-minThread-(showDetails?12:6));
+  const listWidth=clampWidth(paneWidths.list,minList,Math.min(560,budget-(showDetails?minDetails:0)));
+  const detailsWidth=showDetails?clampWidth(paneWidths.details,minDetails,Math.min(560,budget-listWidth)):0;
+  const listMax=Math.min(560,budget-detailsWidth),detailsMax=Math.min(560,budget-listWidth);
+  const resizePane=(side:PaneSide,value:number)=>setPaneWidths(prev=>side==="list"?{list:Math.round(clampWidth(value,minList,listMax)),details:showDetails?detailsWidth:prev.details}:{list:listWidth,details:Math.round(clampWidth(value,minDetails,detailsMax))});
 
   return (
     <div className="-m-4 flex h-[calc(100%+2rem)] min-h-0 flex-col overflow-hidden sm:-m-6 sm:h-[calc(100%+3rem)]">
@@ -635,14 +673,14 @@ function InboxPageInner() {
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div ref={paneContainerRef} className="flex min-h-0 flex-1 overflow-hidden" style={{"--inbox-list-width":listWidth+"px","--inbox-details-width":detailsWidth+"px"} as CSSProperties}>
         {/* Left panel: Conversation list.
             Hidden on mobile when a conversation is selected so the
             thread can occupy the full width. Always visible on lg+. */}
         <div
           ref={listPaneRef}
           className={cn(
-            "flex h-full min-w-0 flex-1 lg:flex-none",
+            "flex h-full min-w-0 flex-1 lg:w-[var(--inbox-list-width)] lg:flex-none",
             hasActiveConv ? "hidden lg:flex" : "flex",
           )}
         >
@@ -654,6 +692,8 @@ function InboxPageInner() {
             resyncToken={resyncToken}
           />
         </div>
+
+        <PaneDivider side="list" width={listWidth} min={minList} max={listMax} onResize={v=>resizePane("list",v)} />
 
         {/* Center panel: Message thread.
             Hidden on mobile when no conversation is selected so the
@@ -693,10 +733,13 @@ function InboxPageInner() {
             agent hasn't collapsed it via the thread-header toggle (#258).
             On mobile it's always hidden (the `lg:block` below), so the
             toggle — which is itself desktop-only — never affects it. */}
-        {contactPanelOpen && (
-          <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} conversationId={activeConversation?.id} />
-          </div>
+        {showDetails && (
+          <>
+            <PaneDivider side="details" width={detailsWidth} min={minDetails} max={detailsMax} onResize={v=>resizePane("details",v)} />
+            <div className="hidden h-full min-w-0 shrink-0 lg:block lg:w-[var(--inbox-details-width)]">
+              <ContactSidebar contact={activeContact} conversationId={activeConversation?.id} />
+            </div>
+          </>
         )}
       </div>
     </div>
