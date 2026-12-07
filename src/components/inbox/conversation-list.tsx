@@ -30,7 +30,7 @@ import {
 import { ConversationStage } from "./conversation-stage";
 import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
-import { needsStageReview } from "@/lib/flows/stage-review";
+import { needsStageReview, STAGE_REVIEW_MS } from "@/lib/flows/stage-review";
 import { useRouter } from "next/navigation";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -157,6 +157,8 @@ export function ConversationList({
   // Sales stages are persisted on the opportunity (deals.stage_id), not
   // on a device. Fetch them in bulk so every visible chat has one label.
   const [reviewOnly,setReviewOnly]=useState(false);
+  const [reviewSummaryOpen,setReviewSummaryOpen]=useState(false);
+  const reviewNoticeAt=useRef(0);
   const [salesStages, setSalesStages] = useState<Record<string, SalesStageLabel>>({});
   const conversationIdsKey = useMemo(
     () => conversations.map((conversation) => conversation.id).sort().join(","),
@@ -309,7 +311,23 @@ export function ConversationList({
   }, [tags]);
 
   const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now)).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now]);
-  const reviewCount=conversations.filter(conv=>reviewIds.has(conv.id)&&(showArchives?archivedIds.has(conv.id):!archivedIds.has(conv.id))).length;
+  const archivedReviewCount=conversations.filter(conv=>reviewIds.has(conv.id)&&archivedIds.has(conv.id)).length;
+  const activeReviewCount=reviewIds.size-archivedReviewCount;
+  const reviewCount=showArchives?archivedReviewCount:activeReviewCount;
+  useEffect(()=>{
+    if(!stageReady||stageError||!archivesLoaded||!user?.id||!accountId||reviewIds.size===0||document.visibilityState!=="visible")return;
+    const key="wacrm:stage-review-notice:"+accountId+":"+user.id;
+    let last=reviewNoticeAt.current;
+    try{last=Math.max(last,Number(localStorage.getItem(key))||0);}catch{}
+    if(now-last<STAGE_REVIEW_MS)return;
+    reviewNoticeAt.current=now;
+    try{localStorage.setItem(key,String(now));}catch{}
+    setReviewSummaryOpen(true);
+  },[stageReady,stageError,archivesLoaded,user?.id,accountId,reviewIds.size,now]);
+  function showReviewList(archives:boolean){
+    setShowArchives(archives);setReviewOnly(true);setStageFilter("all");setAssigneeFilter("all");
+    setSearch("");setSelectedTagIds([]);setSelectedCompany(null);setReviewSummaryOpen(false);
+  }
   const filtered = useMemo(() => {
     let result = conversations;
     if(accountRole==="agent") result=result.filter(c=>c.assigned_agent_id===user?.id);
@@ -370,6 +388,18 @@ export function ConversationList({
     // the single pane showing; fixed 320px on desktop where it shares the
     // row with the thread + contact sidebar.
     <div className="flex h-full w-full flex-col border-r border-border bg-card">
+      <Dialog open={reviewSummaryOpen} onOpenChange={setReviewSummaryOpen}>
+        <DialogContent className="max-w-[calc(100%-2rem)] sm:max-w-sm">
+          <DialogHeader><DialogTitle>Estados pendientes de actualización</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm">
+            <div className="flex items-center gap-2"><span aria-hidden="true" className="crm-review-heartbeat size-3 rounded-full bg-amber-500"/><strong className="text-2xl tabular-nums">{reviewIds.size}</strong><span>{reviewIds.size===1?"cliente pendiente":"clientes pendientes"}</span></div>
+            <p className="text-muted-foreground">Actualizá o confirmá la etapa comercial. Los estados abiertos vuelven a requerir revisión en 24 horas.</p>
+            {activeReviewCount>0&&<button type="button" className="w-full rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground" onClick={()=>showReviewList(false)}>Revisar chats ({activeReviewCount})</button>}
+            {archivedReviewCount>0&&<button type="button" className="w-full rounded-md border px-3 py-2" onClick={()=>showReviewList(true)}>Revisar archivados ({archivedReviewCount})</button>}
+            <button type="button" className="w-full rounded-md border px-3 py-2 text-muted-foreground" onClick={()=>setReviewSummaryOpen(false)}>Cerrar por ahora</button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {/* Search + Filter */}
       <div className="space-y-2 border-b border-border p-3">
         {canSend && <div className="flex gap-2"><button type="button" className="flex-1 rounded-lg bg-primary px-2 py-2 text-xs font-semibold text-primary-foreground" onClick={() => router.push("/contacts")}>+ Nueva conversación</button><button type="button" className="flex-1 rounded-lg border px-2 py-2 text-xs font-semibold" onClick={() => setNewContactOpen(true)}>+ Contacto</button></div>}
@@ -401,7 +431,8 @@ export function ConversationList({
         {stageError&&<p role="status" className="text-[11px] text-muted-foreground">No se pudieron actualizar las etapas.</p>}
         {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<p className="text-[11px] text-muted-foreground">{filtered.length} {filtered.length===1?"conversación":"conversaciones"}</p>}
         <div className="flex flex-wrap items-center gap-1">
-          {(reviewCount>0||reviewOnly)&&<button type="button" aria-pressed={reviewOnly} onClick={()=>setReviewOnly(v=>!v)} className={cn("rounded-md border px-2 py-1 text-xs font-medium",reviewOnly?"border-amber-500 bg-amber-500/15 text-foreground":"border-border text-muted-foreground")}>Revisar estado ({reviewCount})</button>}
+          {canSend&&stageReady&&<button type="button" onClick={()=>setReviewSummaryOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 px-2 py-1 text-xs font-semibold">{reviewIds.size>0&&<span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>}Pendientes ({reviewIds.size})</button>}
+          {reviewOnly&&<button type="button" aria-pressed={true} onClick={()=>setReviewOnly(false)} className="rounded-md border border-amber-500 bg-amber-500/15 px-2 py-1 text-xs font-medium">Revisar ({reviewCount}) · Quitar filtro</button>}
           <button type="button" onClick={() => setShowArchives(x => !x)}
             aria-pressed={showArchives}
             className={cn("inline-flex min-h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold",showArchives ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-foreground hover:bg-muted")}>
@@ -702,7 +733,7 @@ function ConversationItem({
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
             <span className="truncate">{salesStage?.name ?? "Sin estado"}</span>
           </span>
-          {reviewDue && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground">Revisar estado</span>}
+          {reviewDue && <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground"><span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>Revisar estado</span>}
           {assigneeName && <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-foreground" title={assigneeName}><span className="truncate">{assigneeName}</span></span>}
         </div>
         {!assigneeName && !conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}

@@ -1,8 +1,8 @@
-export const STAGE_REVIEW_MS=72*60*60*1000;
+export const STAGE_REVIEW_MS=24*60*60*1000;
 export function needsStageReview(stageName:string|null|undefined, reviewedAt:string|null|undefined, now=Date.now()):boolean {
  if(!stageName||!reviewedAt)return false;
  const name=stageName.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
- if(name==="no interesado"||name==="venta cerrada")return false;
+ if(["no interesado","venta cerrada","venta concretada","ganado","ganada","won"].includes(name))return false;
  const reviewed=Date.parse(reviewedAt);
  return Number.isFinite(reviewed)&&now-reviewed>=STAGE_REVIEW_MS;
 }

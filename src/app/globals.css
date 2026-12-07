@@ -367,3 +367,12 @@ html[data-mode="dark"] .wa-stage[data-tone="violet"]{background:#45346a;color:#d
 html[data-mode="dark"] .crm-internal-note{background:#473b20;color:#fde6a6;border-color:#66532b;}
 .wa-chat-row{touch-action:pan-y;}
 .wa-chat-row button,.crm-inbox-row button{touch-action:manipulation;}
+
+/* Persistent commercial stage review indicator. Respect reduced-motion preferences. */
+@keyframes crm-review-heartbeat {
+  0%, 45%, 100% { transform: scale(1); opacity: 1; }
+  12%, 28% { transform: scale(1.45); opacity: .85; }
+  20% { transform: scale(1); opacity: 1; }
+}
+.crm-review-heartbeat { animation: crm-review-heartbeat 1.65s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .crm-review-heartbeat { animation: none; } }
