@@ -46,7 +46,10 @@ export async function POST(req:Request){
   if(v.action==="bot-context"){
    const current={state:row.bot_state,revision:row.bot_revision,archived:row.archived};
    if(row.bot_state||row.archived||!str(v.messageId,250))return reply(current);
-   const {data:old,error:oe}=await db.from("private_wa_messages").select("message_id").match(key).neq("message_id",v.messageId).limit(1);
+   const excludedKinds='(e2e_notification,notification_template,notification,gp2,protocol,revoked,ciphertext,call_log,unknown)';
+   const {data:incoming,error:ie}=await db.from("private_wa_messages").select("sent_at").match(key).eq("message_id",v.messageId).maybeSingle();
+   if(ie||!incoming)return reply({error:"Incoming message lookup failed"},500);
+   const {data:old,error:oe}=await db.from("private_wa_messages").select("message_id").match(key).neq("message_id",v.messageId).not("kind","in",excludedKinds).or("from_me.eq.true,sent_at.lt."+incoming.sent_at).limit(1);
    if(oe)return reply({error:"History lookup failed"},500);
    if(old?.length)return reply({...current,previous:true});
    // Existing general CRM contacts are not imported or reassigned; suppress a duplicate questionnaire.
