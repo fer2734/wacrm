@@ -12,3 +12,13 @@ self.addEventListener("notificationclick", (event) => {
     else await self.clients.openWindow(target.href);
   })());
 });
+
+self.addEventListener("push", event => {
+  let p = {};
+  try { p = event.data?.json() || {}; } catch {}
+  const href = typeof p.href === "string" && p.href.startsWith("/inbox") ? p.href : "/inbox";
+  event.waitUntil(self.registration.showNotification(p.title || "Valle Automotores", {
+    body: p.body || "Nuevo mensaje de un cliente", tag: p.tag || "crm-push", icon: "/icon",
+    data: {href}, renotify: false
+  }));
+});
