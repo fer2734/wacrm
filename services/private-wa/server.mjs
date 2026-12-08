@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import QRCode from 'qrcode';
 import WA from 'whatsapp-web.js';
 import {createMediaCache} from './media-cache.mjs';
@@ -114,29 +115,55 @@ function queueEvent(s,m){
  try{await bot.handle(s,chat,m);}catch(e){s.recover=true;console.error('[private-wa-bot] event failed');}
  }).catch(()=>{s.syncError=true;s.recover=true;});
 }
+// Only clear Chromium's orphaned singleton locks, never the authentication data.
+async function clearOrphanedLock(s){
+ const profile=path.join(authFolder(s),'session'),lock=path.join(profile,'SingletonLock');
+ let target;try{target=await fs.readlink(lock);}catch{return;}
+ const match=/^(.+)-(\d+)$/.exec(target);if(!match)return;
+ if(match[1]===os.hostname()){
+  try{process.kill(Number(match[2]),0);return;}catch(e){if(e.code!=='ESRCH')return;}
+ }
+ // The service has one replica and stop-first deployment; different container hosts are stale.
+ for(const name of ['SingletonLock','SingletonSocket','SingletonCookie']){
+  const file=path.join(profile,name);try{if((await fs.lstat(file)).isSymbolicLink())await fs.unlink(file);}catch(e){if(e.code!=='ENOENT')throw e;}
+ }
+}
+function failureKind(e){
+ const m=String(e?.message||e||'');
+ if(/Singleton|profile.*in use|user data directory/i.test(m))return 'profile_locked';
+ if(/timeout|timed out/i.test(m))return 'timeout';
+ if(/net::|navigation/i.test(m))return 'navigation';
+ if(/Target closed|browser.*disconnect/i.test(m))return 'browser_closed';
+ if(/launch|chrome|chromium/i.test(m))return 'browser_launch';
+ return 'initialization';
+}
 async function connect(s){
- if(s.client||s.closed)return;
- s.status='starting';s.qr=null;s.code=null;s.error=null;s.startedAt=Date.now();
- const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
+ if(s.client||s.closed||s.connecting||s.reconnecting)return;
+ s.connecting=true;
+ s.status=s.expectedPhone&&!s.pairPhone?'reconnecting':'starting';s.qr=null;s.code=null;s.error=null;s.startedAt=Date.now();
+ try{await clearOrphanedLock(s);}catch(e){console.warn('[private-wa] orphan lock check',s.inbox,failureKind(e));}
+ s.connecting=false;
+ if(s.closed||s.client)return;
+ const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,timeout:60000,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
  s.client=client;
  const alive=()=>!s.closed&&s.client===client;
- client.on('authenticated',()=>{if(alive()){s.status='starting';s.qr=null;s.code=null;s.startedAt=Date.now();}});
- client.on('qr',async qr=>{if(s.closed||s.client!==client||s.pairPhone||s.status==='connected'||s.status==='binding'||typeof qr!=='string'||!qr)return;const seq=(s.qrSeq||0)+1;s.qrSeq=seq;try{const image=await QRCode.toDataURL(qr,{width:320,margin:4});if(s.closed||s.client!==client||s.pairPhone||s.qrSeq!==seq||s.status==='connected'||s.status==='binding')return;s.status='pairing';s.qr=image;s.error=null;}catch{if(!s.closed&&s.client===client)s.error='No se pudo generar el QR. Intentá nuevamente o usá el código de vinculación.';}});
- client.on('code',code=>{if(s.closed||s.client!==client||!s.pairPhone)return;s.status='pairing';s.code=code;s.qr=null;});
+ client.on('authenticated',()=>{if(alive()){s.status=s.expectedPhone?'reconnecting':'starting';s.qr=null;s.code=null;s.startedAt=Date.now();}});
+ client.on('qr',async qr=>{if(s.closed||s.client!==client||s.pairPhone||s.status==='connected'||s.status==='binding'||typeof qr!=='string'||!qr)return;const seq=(s.qrSeq||0)+1;s.qrSeq=seq;try{const image=await QRCode.toDataURL(qr,{width:320,margin:4});if(s.closed||s.client!==client||s.pairPhone||s.qrSeq!==seq||s.status==='connected'||s.status==='binding')return;s.status='pairing';s.qr=image;s.error=null;s.requiresLink=true;}catch{if(!s.closed&&s.client===client)s.error='No se pudo generar el QR. Intentá nuevamente o usá el código de vinculación.';}});
+ client.on('code',code=>{if(s.closed||s.client!==client||!s.pairPhone)return;s.status='pairing';s.code=code;s.qr=null;s.requiresLink=true;});
  client.on('ready',async()=>{
   if(s.closed||s.client!==client)return;
   const wid=client.info?.wid;let phone=String(wid?.user||'');
   if(wid?.server==='lid'){try{const [mapped]=await client.getContactLidAndPhone([idOf(wid)]);phone=String(mapped?.pn||'').split('@')[0];}catch{phone='';}}
   if(s.closed||s.client!==client)return;s.phone=phone.replace(/\D/g,'');
   if(!/^\d{8,18}$/.test(s.phone)){s.error='No se pudo identificar el número. Reconectando.';void reconnect(s,false);return;}
-  if(s.expectedPhone&&s.expectedPhone!==s.phone){s.status='error';s.error='El número vinculado no corresponde a esta bandeja. Usá su número original o creá otra.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
+  if(s.expectedPhone&&s.expectedPhone!==s.phone){s.status='error';s.requiresLink=true;s.error='El número vinculado no corresponde a esta bandeja. Usá su número original o creá otra.';s.qr=null;s.code=null;s.client=null;try{await client.destroy();}catch{}return;}
   s.status='binding';s.qr=null;s.code=null;
   try{await bindReady(s,client);}catch(e){console.error('[private-wa] binding retry scheduled',String(e?.message||'error'));}
  });
  client.on('message_create',m=>queueEvent(s,m));
  client.on('disconnected',reason=>{if(s.client!==client||s.closed)return;void reconnect(s,reason==='LOGOUT');});
  client.on('auth_failure',()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
- s.initializing=client.initialize().then(async()=>{if(s.closed||s.client!==client){try{await client.destroy();}catch{}}}).catch(()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
+ s.initializing=client.initialize().then(async()=>{if(s.closed||s.client!==client){try{await client.destroy();}catch{}}}).catch(e=>{if(s.client===client&&!s.closed){s.failureKind=failureKind(e);console.warn('[private-wa] initialize failed',s.inbox,s.failureKind);void reconnect(s,false);}});
 }
 async function bindReady(s,client){
  if(s.bindingPending||s.closed||s.client!==client)return;
@@ -147,7 +174,7 @@ async function bindReady(s,client){
   s.expectedPhone=s.phone;s.pairPhone=null;
   await saveSession(s);
   if(s.closed||s.client!==client)return;
-  s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.requiresLink=false;
+  s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.failureKind=null;s.requiresLink=false;s.lastConnectedAt=new Date().toISOString();
   console.info('[private-wa] connected',s.inbox);
   void sync(s);
  }catch(e){
@@ -157,10 +184,10 @@ async function bindReady(s,client){
 }
 async function reconnect(s,loggedOut){
  if(s.reconnecting||s.closed)return;s.reconnecting=true;
- const c=s.client;s.client=null;s.qr=null;s.code=null;s.status='disconnected';s.requiresLink=loggedOut;s.recover=!!s.expectedPhone;s.error=loggedOut?'WhatsApp revocó la sesión. Volvé a vincular el teléfono.':'Conexión interrumpida. Reconectando automáticamente.';console.warn('[private-wa] disconnected',s.inbox,loggedOut?'logout':'retry');
+ const c=s.client;s.client=null;s.qr=null;s.code=null;s.status=loggedOut?'requires_link':'reconnecting';s.requiresLink=loggedOut;s.recover=!!s.expectedPhone;s.error=loggedOut?'WhatsApp revocó la sesión. Volvé a vincular el teléfono.':'Conexión interrumpida. Reconectando automáticamente.';console.warn('[private-wa] disconnected',s.inbox,loggedOut?'logout':'retry');
  try{await c?.destroy();}catch{}
  s.reconnecting=false;
- if(!loggedOut&&!s.closed){s.failures=(s.failures||0)+1;clearTimeout(s.timer);s.timer=setTimeout(()=>void connect(s),Math.min(60000,4000*2**Math.min(s.failures-1,4)));}
+ if(!loggedOut&&!s.closed){s.failures=(s.failures||0)+1;clearTimeout(s.timer);s.timer=setTimeout(()=>{s.timer=null;void connect(s);},Math.min(60000,4000*2**Math.min(s.failures-1,4)));}
 }
 async function stop(s,logout=false){
  if(!s)return;
@@ -170,8 +197,8 @@ async function stop(s,logout=false){
 async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
  const k=key(account,user,inbox),old=sessions.get(k);
  if(old?.status==='connected'||old?.status==='binding')return old;
- if(old&&!old.requiresLink&&old.pairPhone===(pairPhone||null)&&['starting','pairing'].includes(old.status))return old;
- if(old&&!old.requiresLink&&old.expectedPhone&&!pairPhone&&old.status==='disconnected'){if(!old.reconnecting&&!old.client){clearTimeout(old.timer);void connect(old);}return old;}
+ if(old&&old.pairPhone===(pairPhone||null)&&['starting','pairing'].includes(old.status))return old;
+ if(old&&!old.requiresLink&&old.expectedPhone&&!pairPhone&&old.status==='reconnecting'&&(old.failures||0)<3){if(!old.reconnecting&&!old.client&&!old.connecting){clearTimeout(old.timer);void connect(old);}return old;}
  if(old){await stop(old);}
  const s={account,user,inbox,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone:pairPhone||null,expectedPhone:expectedPhone||null,authDir:restore?restore.authDir||null:'attempt-'+crypto.randomUUID(),events:Promise.resolve(),syncing:false,recover:!!restore};
  sessions.set(k,s);
@@ -183,7 +210,7 @@ async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
 function response(res,status,payload){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(payload));}
 function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),b=Buffer.from(secret);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
 async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
-const state=s=>({status:s?.status==='binding'?'starting':s?.status||'not_connected',error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError,historyLimited:!!s?.historyLimited});
+const state=s=>({status:s?.status||'not_connected',requiresLink:!!s?.requiresLink,attempts:s?.failures||0,diagnostic:s?.failureKind||null,lastConnectedAt:s?.lastConnectedAt||null,error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError,historyLimited:!!s?.historyLimited});
 http.createServer(async(req,res)=>{
  if(req.url==='/health')return response(res,200,{ok:true});
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
@@ -204,7 +231,7 @@ http.createServer(async(req,res)=>{
   return response(res,200,state(s));
  }
  if(action==='logout'){
-  if(s){sessions.delete(k);await stop(s,true);}
+  if(s){await stop(s,true);sessions.delete(k);}
   // Never delete the inbox, messages, notes or other sessions. Remove only this session's restore marker.
   await fs.rm(path.join(folder(account,user,inbox),'session.json'),{force:true});
   return response(res,200,{status:'disconnected'});
@@ -269,7 +296,8 @@ setInterval(()=>{for(const s of sessions.values())void sync(s);},120000).unref()
 setInterval(()=>{for(const s of sessions.values()){
  if(s.closed)continue;
  if(s.status==='binding'&&s.client&&!s.bindingPending)void bindReady(s,s.client).catch(()=>{});
- if(s.status==='starting'&&s.client&&Date.now()-s.startedAt>180000)void reconnect(s,false);
+ if(['starting','reconnecting'].includes(s.status)&&s.client&&Date.now()-s.startedAt>180000)void reconnect(s,false);
+ if(s.status==='reconnecting'&&!s.client&&!s.connecting&&!s.reconnecting&&!s.timer&&!s.requiresLink)void connect(s);
 }},15000).unref();
 let shuttingDown=false;
 async function shutdown(){if(shuttingDown)return;shuttingDown=true;await Promise.allSettled([...sessions.values()].map(s=>stop(s,false)));process.exit(0);}
