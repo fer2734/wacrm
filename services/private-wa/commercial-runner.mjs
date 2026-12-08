@@ -32,7 +32,7 @@ export function createPrivateBot({callback,write,idOf}){
   const cur=await context(s,id);
   if(cur.state?.status==='active')await save(s,id,cur.revision,closed(cur.state,reason));
  }
- async function handle(s,chat,m){
+ async function handle(s,chat,m,{recovery=false}={}){
   const id=idOf(chat.id),mid=msgId(m);
   if(!direct(id)||!mid||chat.isGroup||chat.isLocked)return;
   const cur=await context(s,id,mid);
@@ -54,7 +54,7 @@ export function createPrivateBot({callback,write,idOf}){
   }
   // Only a real, live, first commercial inbound, never historical import, groups, saved contacts or archive.
   if(m.fromMe||m.type!=='chat'||chat.archived||cur.archived||cur.previous||!cur.flow||!isCommercialOpening(m.body))return;
-  if(Date.now()-Number(m.timestamp)*1000>120000)return;
+  if(Date.now()-Number(m.timestamp)*1000>(recovery?86400000:120000))return;
   try{
    const contact=await chat.getContact();
    if(!contact||contact.isMyContact||contact.isMe||contact.isGroup)return;
