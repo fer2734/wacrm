@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import WA from 'whatsapp-web.js';
 import {createMediaCache} from './media-cache.mjs';
+import {createPrivateBot} from './commercial-runner.mjs';
 const {Client,LocalAuth,MessageMedia}=WA;
 const dir=process.env.DATA_DIR||'/data', secret=process.env.GATEWAY_TOKEN||'', callbackSecret=process.env.LEAD_CALLBACK_SECRET||'';
 const callbackURL=new URL('/api/private-wa/sync',process.env.LEAD_CALLBACK_URL);
@@ -97,12 +98,14 @@ async function sync(s,backfill=false){
   }
  }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
+const bot=createPrivateBot({callback,write,idOf});
 function queueEvent(s,m){
  if(s.closed)return;
  s.events=s.events.then(async()=>{
  if(s.closed||s.status!=='connected')return;
  const chat=await m.getChat();if(chat.isLocked||!validChat(idOf(chat.id)))return;
- await write(s,chat,[m],null,false);
+ await write(s,chat,[m],null,!m.fromMe&&idOf(chat.id).endsWith('@lid'));
+ try{await bot.handle(s,chat,m);}catch(e){console.error('[private-wa-bot] event failed');}
  }).catch(()=>{s.syncError=true;});
 }
 async function connect(s){
@@ -203,9 +206,10 @@ http.createServer(async(req,res)=>{
  if(!validChat(body.chatId))return response(res,400,{error:'Chat inválido'});
  const chat=await s.client.getChatById(body.chatId);
  if(!chat||chat.isLocked)return response(res,404,{error:'Chat no disponible'});
- if(action==='archive'){await (body.archived?chat.archive():chat.unarchive());await write(s,chat,[],null,true);return response(res,200,{ok:true});}
+ if(action==='archive'){if(body.archived)await bot.cancel(s,chat,'archived').catch(()=>{});await (body.archived?chat.archive():chat.unarchive());await write(s,chat,[],null,true);return response(res,200,{ok:true});}
  if(action==='read'){await chat.sendSeen();await write(s,chat,[],null,false);return response(res,200,{ok:true});}
  if(action==='send'){
+  await bot.cancel(s,chat).catch(()=>{});
   let sent;
   if(body.media){
    const mime=String(body.media.mime||''),data=String(body.media.data||'');
@@ -237,3 +241,8 @@ async function restoreSlot(account,user,inbox){
 }
 for(const account of await fs.readdir(root)){if(!uuid.test(account))continue;for(const user of await fs.readdir(path.join(root,account))){if(!uuid.test(user))continue;await restoreSlot(account,user,user);try{for(const inbox of await fs.readdir(path.join(root,account,user,'inboxes'))){if(uuid.test(inbox))await restoreSlot(account,user,inbox);}}catch{}}}
 setInterval(()=>{for(const s of sessions.values())void sync(s);},120000).unref();
+setInterval(()=>{for(const s of sessions.values()){
+ if(s.closed||s.status!=='connected'||s.botTickPending)continue;
+ s.botTickPending=true;
+ s.events=s.events.then(()=>bot.tick(s)).catch(()=>{}).finally(()=>{s.botTickPending=false;});
+}},15000).unref();

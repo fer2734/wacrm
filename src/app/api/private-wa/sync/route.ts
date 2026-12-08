@@ -33,6 +33,54 @@ export async function POST(req:Request){
   const {data,error}=await db.from("private_wa_chats").select("chat_id,sync_cursor,sync_cursor_at").match(scope).order("chat_id").range(Math.max(0,Number(v.offset)||0),Math.max(0,Number(v.offset)||0)+499);
   return error?reply({error:"Database unavailable"},500):reply({rows:data});
  }
+ if(v.action==="bot-list"){
+  const {data,error}=await db.from("private_wa_chats").select("chat_id,bot_state,bot_revision,archived").match(scope).eq("bot_state->>status","active").limit(1000);
+  return error?reply({error:"Bot list failed"},500):reply({rows:data});
+ }
+ if(v.action==="bot-context"||v.action==="bot-save"){
+  if(!chatId(v.chatId)||String(v.chatId).endsWith("@g.us"))return reply({error:"Invalid bot chat"},400);
+  const key={...scope,chat_id:v.chatId};
+  const {data:row,error:re}=await db.from("private_wa_chats").select("bot_state,bot_revision,archived,phone").match(key).maybeSingle();
+  if(re)return reply({error:"Bot lookup failed"},500);
+  if(!row)return v.action==="bot-context"?reply({state:null,revision:0,previous:true}):reply({saved:false});
+  if(v.action==="bot-context"){
+   const current={state:row.bot_state,revision:row.bot_revision,archived:row.archived};
+   if(row.bot_state||row.archived||!str(v.messageId,250))return reply(current);
+   const {data:old,error:oe}=await db.from("private_wa_messages").select("message_id").match(key).neq("message_id",v.messageId).limit(1);
+   if(oe)return reply({error:"History lookup failed"},500);
+   if(old?.length)return reply({...current,previous:true});
+   // Existing general CRM contacts are not imported or reassigned; suppress a duplicate questionnaire.
+   const phone=String(row.phone||"");
+   if(phone){
+    const variants=[phone,"+"+phone];
+    if(/^549\d{10}$/.test(phone))variants.push(phone.replace(/^549/,"54"),"+"+phone.replace(/^549/,"54"));
+    if(/^54\d{10}$/.test(phone))variants.push(phone.replace(/^54/,"549"),"+"+phone.replace(/^54/,"549"));
+    const {data:known,error:ke}=await db.from("contacts").select("id").eq("account_id",v.accountId).in("phone",variants).limit(1);
+    if(ke)return reply({error:"Existing contact check failed"},500);
+    if(known?.length)return reply({...current,previous:true});
+   }
+   const {data:flows,error:fe}=await db.from("flows").select("id,entry_node_id,trigger_config").eq("account_id",v.accountId).eq("status","active").eq("trigger_type","first_inbound_message").eq("trigger_config->>sales_intake","true").order("created_at",{ascending:true}).limit(1);
+   if(fe)return reply({error:"Flow lookup failed"},500);
+   const flow=flows?.[0];if(!flow)return reply(current);
+   const {data:nodes,error:ne}=await db.from("flow_nodes").select("node_key,node_type,config").eq("flow_id",flow.id);
+   if(ne)return reply({error:"Flow nodes lookup failed"},500);
+   return reply({...current,flow:{id:flow.id,entry_node_id:flow.entry_node_id,nodes}});
+  }
+  const state=v.state;
+  if(!Number.isInteger(v.revision)||v.revision<0||!state||typeof state!=="object"||Array.isArray(state)||!["active","completed","timeout","manual","error"].includes(state.status)||JSON.stringify(state).length>100000)return reply({error:"Invalid bot state"},400);
+  if(row.archived&&state.status==="active")return reply({saved:false});
+  if(row.bot_state&&row.bot_state.status!=="active"&&row.bot_state.status!==state.status)return reply({saved:false});
+  const {data:updated,error:ue}=await db.from("private_wa_chats").update({bot_state:state,bot_revision:v.revision+1}).match(key).eq("bot_revision",v.revision).select("bot_revision").maybeSingle();
+  if(ue)return reply({error:"Bot save failed"},500);
+  if(!updated)return reply({saved:false});
+  if((state.status==="completed"||state.status==="timeout"||state.status==="error")&&row.bot_state?.status==="active"){
+   const title=state.status==="completed"?"Cliente precalificado en tu WhatsApp privado":"Cliente privado pendiente de atención";
+   const body=[str(state.vars?.nombre,100)||row.phone||"Nuevo cliente",str(state.vars?.tipo_vehiculo,100),str(state.vars?.marca,100),str(state.vars?.modelo,100),state.vars?.cuota?"Cuota: "+str(state.vars.cuota,100):""].filter(Boolean).join(" · ");
+   const {error:notice}=await db.from("notifications").insert({account_id:v.accountId,user_id:v.userId,type:"private_lead",title,body});
+   if(notice)console.error("[private-wa-bot] Notification failed",notice.code);
+  }
+  return reply({saved:true,revision:updated.bot_revision});
+ }
  if(v.action!=="batch"||!chatId(v.chat?.chat_id)||!Array.isArray(v.messages)||v.messages.length>100)return reply({error:"Invalid batch"},400);
  const c=v.chat;const key={...scope,chat_id:c.chat_id};
  // Ensure the chat exists without replacing local aliases, stages or notes.

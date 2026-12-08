@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newRun,replyToRun,promptFor,idleAction,isCommercialOpening,supportedFlow} from './commercial-flow.mjs';
+const flow={entry_node_id:'start',nodes:[
+ {node_key:'start',node_type:'start',config:{next_node_key:'vehicle'}},
+ {node_key:'vehicle',node_type:'send_buttons',config:{text:'Vehículo',save_var_key:'tipo_vehiculo',buttons:[{title:'AUTO',reply_id:'auto',next_node_key:'cuota'}]}},
+ {node_key:'cuota',node_type:'collect_input',config:{prompt_text:'Cuota',var_key:'cuota',next_node_key:'despedida'}},
+ {node_key:'despedida',node_type:'send_message',config:{text:'Otro número',next_node_key:'handoff'}},
+ {node_key:'handoff',node_type:'handoff',config:{round_robin:true}}
+]};
+test('uses graph but never executes handoff or cross-number goodbye',()=>{
+ let s=newRun(flow,'Quiero información','m1',0);assert.match(promptFor(s),/1\. AUTO/);
+ s=replyToRun(s,'1','m2',100).state;assert.equal(s.vars.tipo_vehiculo,'AUTO');
+ const r=replyToRun(s,'500','m3',200);assert.equal(r.state.vars.cuota,'500000');
+ assert.equal(r.state.status,'completed');assert.match(r.text,/mismo WhatsApp/);assert.doesNotMatch(r.text,/Otro número/);
+ assert.equal(replyToRun(r.state,'hola','m4'),null);
+});
+test('five and ten minute timers share original prompt timestamp',()=>{
+ const s=newRun(flow,'Auto','m1',0);
+ assert.equal(idleAction(s,299999),null);
+ const reminder=idleAction(s,300000);assert.equal(reminder.state.reminded,true);
+ assert.equal(idleAction(reminder.state,400000),null);
+ assert.equal(idleAction(reminder.state,600000).state.status,'timeout');
+ const reply=replyToRun(reminder.state,'auto','m2',400000).state;
+ assert.equal(reply.reminded,false);assert.equal(idleAction(reply,699999),null);
+});
+test('personal greeting does not activate and invalid replies do not advance',()=>{
+ assert.equal(isCommercialOpening('Hola, ¿cómo estás?'),false);
+ assert.equal(isCommercialOpening('¡Hola! Quiero más información'),true);
+ const s=newRun(flow,'Auto','m1',0);
+ assert.equal(replyToRun(s,'barco','m2',1).state.node,'vehicle');
+ assert.equal(replyToRun(s,'auto','m1',1),null);
+ assert.equal(supportedFlow({...flow,nodes:[...flow.nodes,{node_key:'x',node_type:'http_request',config:{}}]}),false);
+});
