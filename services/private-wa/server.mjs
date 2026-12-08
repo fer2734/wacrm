@@ -17,7 +17,7 @@ const folder=(account,user,inbox)=>inbox===user?path.join(dir,'web-inbox',accoun
 const key=(account,user,inbox)=>account+':'+user+':'+inbox;
 const slotFolder=s=>folder(s.account,s.user,s.inbox);
 const authFolder=s=>s.authDir?path.join(slotFolder(s),s.authDir):slotFolder(s);
-async function saveSession(s){await fs.mkdir(slotFolder(s),{recursive:true,mode:0o700});await fs.writeFile(path.join(slotFolder(s),'session.json'),JSON.stringify({account:s.account,user:s.user,inbox:s.inbox,authDir:s.authDir,expectedPhone:s.expectedPhone,pairPhone:s.pairPhone}),{mode:0o600});}
+async function saveSession(s){await fs.mkdir(slotFolder(s),{recursive:true,mode:0o700});const file=path.join(slotFolder(s),'session.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify({account:s.account,user:s.user,inbox:s.inbox,authDir:s.authDir,expectedPhone:s.expectedPhone,pairPhone:s.pairPhone}),{mode:0o600});await fs.rename(tmp,file);}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const date=t=>new Date(Number(t)*1000).toISOString();
 const idOf=o=>o?._serialized||o?.id?._serialized||'';
@@ -84,7 +84,7 @@ async function sync(s,backfill=false){
   for(const chat of chats){
    if(s.closed||s.status!=='connected')break;
    const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
-   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);continue;}
+   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);if(s.recover&&chat.unreadCount>0&&last&&!last.fromMe){await queueRecovery(s,chat,last);}continue;}
    let limit=backfill?2500:old?.sync_cursor?30:250,messages=await chat.fetchMessages({limit});
    while(!backfill&&old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
     limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
@@ -95,24 +95,32 @@ async function sync(s,backfill=false){
    if((backfill||!old?.sync_cursor||idx<0)&&messages.length>=limit)s.historyLimited=true;
    const tail=messages.at(-1);
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
+   if(!backfill&&s.recover&&tail&&!tail.fromMe&&chat.unreadCount>0)await queueRecovery(s,chat,tail);
   }
+  if(s.status==='connected')s.recover=false;
  }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 const bot=createPrivateBot({callback,write,idOf});
+async function queueRecovery(s,chat,m){
+ if(s.closed||s.status!=='connected'||!m||m.fromMe||Date.now()-Number(m.timestamp)*1000>86400000)return;
+ const job=s.events.then(()=>bot.handle(s,chat,m,{recovery:true}));s.events=job.catch(()=>{});await job;
+}
 function queueEvent(s,m){
  if(s.closed)return;
  s.events=s.events.then(async()=>{
- if(s.closed||s.status!=='connected')return;
+ if(s.closed||s.status!=='connected'){s.recover=true;return;}
  const chat=await m.getChat();if(chat.isLocked||!validChat(idOf(chat.id)))return;
  await write(s,chat,[m],null,!m.fromMe&&idOf(chat.id).endsWith('@lid'));
- try{await bot.handle(s,chat,m);}catch(e){console.error('[private-wa-bot] event failed');}
- }).catch(()=>{s.syncError=true;});
+ try{await bot.handle(s,chat,m);}catch(e){s.recover=true;console.error('[private-wa-bot] event failed');}
+ }).catch(()=>{s.syncError=true;s.recover=true;});
 }
 async function connect(s){
  if(s.client||s.closed)return;
- s.status='starting';s.qr=null;s.code=null;s.error=null;
+ s.status='starting';s.qr=null;s.code=null;s.error=null;s.startedAt=Date.now();
  const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
  s.client=client;
+ const alive=()=>!s.closed&&s.client===client;
+ client.on('authenticated',()=>{if(alive()){s.status='starting';s.qr=null;s.code=null;s.startedAt=Date.now();}});
  client.on('qr',async qr=>{if(s.closed||s.client!==client||s.pairPhone||s.status==='connected'||s.status==='binding'||typeof qr!=='string'||!qr)return;const seq=(s.qrSeq||0)+1;s.qrSeq=seq;try{const image=await QRCode.toDataURL(qr,{width:320,margin:4});if(s.closed||s.client!==client||s.pairPhone||s.qrSeq!==seq||s.status==='connected'||s.status==='binding')return;s.status='pairing';s.qr=image;s.error=null;}catch{if(!s.closed&&s.client===client)s.error='No se pudo generar el QR. Intentá nuevamente o usá el código de vinculación.';}});
  client.on('code',code=>{if(s.closed||s.client!==client||!s.pairPhone)return;s.status='pairing';s.code=code;s.qr=null;});
  client.on('ready',async()=>{
@@ -120,24 +128,39 @@ async function connect(s){
   const wid=client.info?.wid;let phone=String(wid?.user||'');
   if(wid?.server==='lid'){try{const [mapped]=await client.getContactLidAndPhone([idOf(wid)]);phone=String(mapped?.pn||'').split('@')[0];}catch{phone='';}}
   if(s.closed||s.client!==client)return;s.phone=phone.replace(/\D/g,'');
-  if(!/^\d{8,18}$/.test(s.phone)){s.status='error';return;}
+  if(!/^\d{8,18}$/.test(s.phone)){s.error='No se pudo identificar el número. Reconectando.';void reconnect(s,false);return;}
   if(s.expectedPhone&&s.expectedPhone!==s.phone){s.status='error';s.error='El número vinculado no corresponde a esta bandeja. Usá su número original o creá otra.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
   s.status='binding';s.qr=null;s.code=null;
-  try{await callback(s,{action:'connected'});}catch{if(s.closed||s.client!==client)return;s.status='error';s.error='No se pudo asociar el número. Verificá si ya tiene otra bandeja.';s.qr=null;s.code=null;s.client=null;try{await client.logout();}catch{try{await client.destroy();}catch{}}return;}
-  if(s.closed||s.client!==client)return;
-  s.expectedPhone=s.phone;s.status='connected';s.qr=null;s.code=null;s.pairPhone=null;await saveSession(s);void sync(s);
+  try{await bindReady(s,client);}catch(e){console.error('[private-wa] binding retry scheduled',String(e?.message||'error'));}
  });
  client.on('message_create',m=>queueEvent(s,m));
  client.on('disconnected',reason=>{if(s.client!==client||s.closed)return;void reconnect(s,reason==='LOGOUT');});
- client.on('auth_failure',()=>{if(s.client===client&&!s.closed)void reconnect(s,true);});
+ client.on('auth_failure',()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
  s.initializing=client.initialize().then(async()=>{if(s.closed||s.client!==client){try{await client.destroy();}catch{}}}).catch(()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
+}
+async function bindReady(s,client){
+ if(s.bindingPending||s.closed||s.client!==client)return;
+ s.bindingPending=true;
+ try{
+  await callback(s,{action:'connected'});
+  if(s.closed||s.client!==client)return;
+  s.expectedPhone=s.phone;s.pairPhone=null;
+  await saveSession(s);
+  if(s.closed||s.client!==client)return;
+  s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.requiresLink=false;
+  console.info('[private-wa] connected',s.inbox);
+  void sync(s);
+ }catch(e){
+  if(!s.closed&&s.client===client){s.status='binding';s.error='WhatsApp autenticado; reintentando asociación con el CRM.';}
+  throw e;
+ }finally{s.bindingPending=false;}
 }
 async function reconnect(s,loggedOut){
  if(s.reconnecting||s.closed)return;s.reconnecting=true;
- const c=s.client;s.client=null;s.qr=null;s.code=null;s.status='disconnected';s.error=loggedOut?'La sesión se cerró. Volvé a vincular el teléfono.':'La conexión se interrumpió. Podés generar un QR o código nuevo.';
+ const c=s.client;s.client=null;s.qr=null;s.code=null;s.status='disconnected';s.requiresLink=loggedOut;s.recover=!!s.expectedPhone;s.error=loggedOut?'WhatsApp revocó la sesión. Volvé a vincular el teléfono.':'Conexión interrumpida. Reconectando automáticamente.';console.warn('[private-wa] disconnected',s.inbox,loggedOut?'logout':'retry');
  try{await c?.destroy();}catch{}
  s.reconnecting=false;
- if(!loggedOut&&!s.closed){clearTimeout(s.timer);s.timer=setTimeout(()=>void connect(s),8000);}
+ if(!loggedOut&&!s.closed){s.failures=(s.failures||0)+1;clearTimeout(s.timer);s.timer=setTimeout(()=>void connect(s),Math.min(60000,4000*2**Math.min(s.failures-1,4)));}
 }
 async function stop(s,logout=false){
  if(!s)return;
@@ -147,10 +170,12 @@ async function stop(s,logout=false){
 async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
  const k=key(account,user,inbox),old=sessions.get(k);
  if(old?.status==='connected'||old?.status==='binding')return old;
- if(old){old.closed=true;clearTimeout(old.timer);void stop(old);}
- const s={account,user,inbox,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone:pairPhone||null,expectedPhone:expectedPhone||null,authDir:restore?restore.authDir||null:'attempt-'+crypto.randomUUID(),events:Promise.resolve(),syncing:false};
+ if(old&&!old.requiresLink&&old.pairPhone===(pairPhone||null)&&['starting','pairing'].includes(old.status))return old;
+ if(old&&!old.requiresLink&&old.expectedPhone&&!pairPhone&&old.status==='disconnected'){if(!old.reconnecting&&!old.client){clearTimeout(old.timer);void connect(old);}return old;}
+ if(old){await stop(old);}
+ const s={account,user,inbox,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone:pairPhone||null,expectedPhone:expectedPhone||null,authDir:restore?restore.authDir||null:'attempt-'+crypto.randomUUID(),events:Promise.resolve(),syncing:false,recover:!!restore};
  sessions.set(k,s);
- await saveSession(s);
+ // Keep the last established restore marker until a replacement is authenticated.
  if(s.closed||sessions.get(k)!==s)return s;
  await connect(s);
  return s;
@@ -241,6 +266,14 @@ async function restoreSlot(account,user,inbox){
 }
 for(const account of await fs.readdir(root)){if(!uuid.test(account))continue;for(const user of await fs.readdir(path.join(root,account))){if(!uuid.test(user))continue;await restoreSlot(account,user,user);try{for(const inbox of await fs.readdir(path.join(root,account,user,'inboxes'))){if(uuid.test(inbox))await restoreSlot(account,user,inbox);}}catch{}}}
 setInterval(()=>{for(const s of sessions.values())void sync(s);},120000).unref();
+setInterval(()=>{for(const s of sessions.values()){
+ if(s.closed)continue;
+ if(s.status==='binding'&&s.client&&!s.bindingPending)void bindReady(s,s.client).catch(()=>{});
+ if(s.status==='starting'&&s.client&&Date.now()-s.startedAt>180000)void reconnect(s,false);
+}},15000).unref();
+let shuttingDown=false;
+async function shutdown(){if(shuttingDown)return;shuttingDown=true;await Promise.allSettled([...sessions.values()].map(s=>stop(s,false)));process.exit(0);}
+process.once('SIGTERM',()=>void shutdown());process.once('SIGINT',()=>void shutdown());
 setInterval(()=>{for(const s of sessions.values()){
  if(s.closed||s.status!=='connected'||s.botTickPending)continue;
  s.botTickPending=true;
