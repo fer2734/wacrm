@@ -20,6 +20,7 @@ const slotFolder=s=>folder(s.account,s.user,s.inbox);
 const authFolder=s=>s.authDir?path.join(slotFolder(s),s.authDir):slotFolder(s);
 async function saveSession(s){await fs.mkdir(slotFolder(s),{recursive:true,mode:0o700});const file=path.join(slotFolder(s),'session.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify({account:s.account,user:s.user,inbox:s.inbox,authDir:s.authDir,expectedPhone:s.expectedPhone,pairPhone:s.pairPhone}),{mode:0o600});await fs.rename(tmp,file);}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const human=m=>!!m&&!['e2e_notification','notification_template','notification','gp2','protocol','revoked','ciphertext','call_log','unknown'].includes(m.type);
 const date=t=>new Date(Number(t)*1000).toISOString();
 const idOf=o=>o?._serialized||o?.id?._serialized||'';
 function msg(m){return {message_id:idOf(m.id),body:m.body||'',kind:m.type||'chat',from_me:!!m.fromMe,has_media:!!m.hasMedia,sent_at:date(m.timestamp)};}
@@ -85,7 +86,7 @@ async function sync(s,backfill=false){
   for(const chat of chats){
    if(s.closed||s.status!=='connected')break;
    const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
-   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);if(s.recover&&chat.unreadCount>0&&last&&!last.fromMe){await queueRecovery(s,chat,last);}continue;}
+   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);if(chat.unreadCount>0&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
    let limit=backfill?2500:old?.sync_cursor?30:250,messages=await chat.fetchMessages({limit});
    while(!backfill&&old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
     limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
@@ -96,14 +97,14 @@ async function sync(s,backfill=false){
    if((backfill||!old?.sync_cursor||idx<0)&&messages.length>=limit)s.historyLimited=true;
    const tail=messages.at(-1);
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
-   if(!backfill&&s.recover&&tail&&!tail.fromMe&&chat.unreadCount>0)await queueRecovery(s,chat,tail);
+   if(!backfill&&chat.unreadCount>0){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
   if(s.status==='connected')s.recover=false;
  }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 const bot=createPrivateBot({callback,write,idOf});
 async function queueRecovery(s,chat,m){
- if(s.closed||s.status!=='connected'||!m||m.fromMe||Date.now()-Number(m.timestamp)*1000>86400000)return;
+ if(s.closed||s.status!=='connected'||!human(m)||m.fromMe||Date.now()-Number(m.timestamp)*1000>86400000)return;
  const job=s.events.then(()=>bot.handle(s,chat,m,{recovery:true}));s.events=job.catch(()=>{});await job;
 }
 function queueEvent(s,m){
@@ -174,7 +175,7 @@ async function bindReady(s,client){
   s.expectedPhone=s.phone;s.pairPhone=null;
   await saveSession(s);
   if(s.closed||s.client!==client)return;
-  s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.failureKind=null;s.requiresLink=false;s.lastConnectedAt=new Date().toISOString();
+  s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.failureKind=null;s.requiresLink=false;s.lastConnectedAt=new Date().toISOString();s.lastHealthAt=s.lastConnectedAt;s.healthFailures=0;
   console.info('[private-wa] connected',s.inbox);
   void sync(s);
  }catch(e){
@@ -210,7 +211,7 @@ async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
 function response(res,status,payload){res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(payload));}
 function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/^Bearer\s+/i,'')),b=Buffer.from(secret);return a.length===b.length&&crypto.timingSafeEqual(a,b);}
 async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
-const state=s=>({status:s?.status||'not_connected',requiresLink:!!s?.requiresLink,attempts:s?.failures||0,diagnostic:s?.failureKind||null,lastConnectedAt:s?.lastConnectedAt||null,error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError,historyLimited:!!s?.historyLimited});
+const state=s=>({lastHealthAt:s?.lastHealthAt||null,status:s?.status||'not_connected',requiresLink:!!s?.requiresLink,attempts:s?.failures||0,diagnostic:s?.failureKind||null,lastConnectedAt:s?.lastConnectedAt||null,error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError,historyLimited:!!s?.historyLimited});
 http.createServer(async(req,res)=>{
  if(req.url==='/health')return response(res,200,{ok:true});
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
@@ -292,9 +293,24 @@ async function restoreSlot(account,user,inbox){
  }catch{}
 }
 for(const account of await fs.readdir(root)){if(!uuid.test(account))continue;for(const user of await fs.readdir(path.join(root,account))){if(!uuid.test(user))continue;await restoreSlot(account,user,user);try{for(const inbox of await fs.readdir(path.join(root,account,user,'inboxes'))){if(uuid.test(inbox))await restoreSlot(account,user,inbox);}}catch{}}}
-setInterval(()=>{for(const s of sessions.values())void sync(s);},120000).unref();
+async function checkHealth(s){
+ if(s.closed||s.status!=='connected'||!s.client||s.healthPending)return;
+ const client=s.client;s.healthPending=true;let timer;
+ try{
+  const st=await Promise.race([client.getState(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('health timeout')),10000);})]);
+  if(s.closed||s.client!==client)return;
+  if(st!=='CONNECTED')throw Error('nonconnected');
+  s.lastHealthAt=new Date().toISOString();s.healthFailures=0;
+ }catch{
+  if(s.closed||s.client!==client)return;
+  s.healthFailures=(s.healthFailures||0)+1;
+  if(s.healthFailures>=2){s.failureKind='health_check';void reconnect(s,false);}
+ }finally{clearTimeout(timer);s.healthPending=false;}
+}
+setInterval(()=>{for(const s of sessions.values())void sync(s);},60000).unref();
 setInterval(()=>{for(const s of sessions.values()){
  if(s.closed)continue;
+ if(s.status==='connected')void checkHealth(s);
  if(s.status==='binding'&&s.client&&!s.bindingPending)void bindReady(s,s.client).catch(()=>{});
  if(['starting','reconnecting'].includes(s.status)&&s.client&&Date.now()-s.startedAt>180000)void reconnect(s,false);
  if(s.status==='reconnecting'&&!s.client&&!s.connecting&&!s.reconnecting&&!s.timer&&!s.requiresLink)void connect(s);
