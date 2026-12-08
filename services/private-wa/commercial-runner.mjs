@@ -1,8 +1,9 @@
-import {isCommercialOpening,newRun,promptFor,replyToRun,idleAction} from './commercial-flow.mjs';
+import {newRun,promptFor,replyToRun,idleAction} from './commercial-flow.mjs';
 
 export function createPrivateBot({callback,write,idOf}){
  const direct=id=>typeof id==='string'&&/^\d+@(c\.us|lid)$/.test(id);
  const msgId=m=>idOf(m?.id);
+ const human=m=>!!m&&!['e2e_notification','notification_template','notification','gp2','protocol','revoked','ciphertext','call_log','unknown'].includes(m.type);
  const context=(s,chatId,messageId)=>callback(s,{action:'bot-context',chatId,messageId});
  const save=async(s,chatId,rev,state)=>{
   const v=await callback(s,{action:'bot-save',chatId,revision:rev,state});
@@ -34,7 +35,7 @@ export function createPrivateBot({callback,write,idOf}){
  }
  async function handle(s,chat,m,{recovery=false}={}){
   const id=idOf(chat.id),mid=msgId(m);
-  if(!direct(id)||!mid||chat.isGroup||chat.isLocked)return;
+  if(!direct(id)||!mid||chat.isGroup||chat.isLocked||!human(m)||id==='0@c.us'||id==='16505361212@c.us')return;
   const cur=await context(s,id,mid);
   const st=cur.state;
   if(st){
@@ -46,22 +47,23 @@ export function createPrivateBot({callback,write,idOf}){
    }
    if(mid===st.lastInboundId||(st.seenInboundIds||[]).includes(mid))return;
    if(m.type!=='chat'||!m.body?.trim()){
-    await save(s,id,cur.revision,closed(st,'non_text_reply'));return;
+    const next={...st,lastInboundId:mid,seenInboundIds:[...(st.seenInboundIds||[]),mid].slice(-60),lastPromptAt:Date.now(),reminded:false};
+    await send(s,chat,cur.revision,next,'Para ayudarte mejor, respondé por escrito.\n\n'+promptFor(next));return;
    }
    const r=replyToRun(st,m.body,mid);
    if(r){r.state.seenInboundIds=[...(st.seenInboundIds||[]),mid].slice(-60);await send(s,chat,cur.revision,r.state,r.text);}
    return;
   }
-  // Only a real, live, first commercial inbound, never historical import, groups, saved contacts or archive.
-  if(m.fromMe||m.type!=='chat'||chat.archived||cur.archived||cur.previous||!cur.flow||!isCommercialOpening(m.body))return;
+  // Any real first inbound is eligible, independent of message text or media.
+  if(m.fromMe||chat.archived||cur.archived||cur.previous||!cur.flow)return;
   if(Date.now()-Number(m.timestamp)*1000>(recovery?86400000:120000))return;
   try{
    const contact=await chat.getContact();
    if(!contact||contact.isMyContact||contact.isMe||contact.isGroup)return;
-   const recent=await chat.fetchMessages({limit:2});
-   if(recent.length!==1||msgId(recent[0])!==mid)return;
+   const recent=(await chat.fetchMessages({limit:10})).filter(human);
+   if(!recent.length||recent.some(x=>x.fromMe)||msgId(recent[0])!==mid)return;
   }catch{return;}
-  const run=newRun(cur.flow,m.body,mid);
+  const run=newRun(cur.flow,m.body||('Mensaje recibido: '+m.type),mid);
   if(!run||run.status!=='active')return;
   run.seenInboundIds=[mid];
   await send(s,chat,cur.revision,run,promptFor(run));
