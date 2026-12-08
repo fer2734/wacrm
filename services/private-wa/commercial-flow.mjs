@@ -1,6 +1,13 @@
 // Private transport adapter: consumes the active commercial graph, never runs its handoff.
 export const normalize = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
-export const isCommercialOpening = s => /\b(?:motos?|autos?|automoviles?|camionetas?|vehiculos?|financi(?:acion|ar|ado)|cuotas?|entrega pactada|0\s*km|precio|cotizacion|hilux|corolla|etios|yaris|cronos|amarok|ranger|duster|tornado|benelli|triax|valle automotores|quiero (?:mas )?informacion|me gustaria (?:recibir|tener|conseguir) mas informacion)\b/.test(normalize(s));
+// Short greetings and generic enquiries are valid only after the runner's first-contact checks.
+export function isCommercialOpening(raw){
+ const s=normalize(raw).replace(/^[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\s]+|[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\s]+$/gu,'').trim();
+ if(/^(?:hol+a+|buenas(?: tardes| noches)?|buen(?:os)? dias?|buen dia|saludos|que tal)(?: (?:buenas(?: tardes| noches)?|buen(?:os)? dias?|buen dia))?$/.test(s))return true;
+ if(/\b(?:info(?:rmacion)?|informes|consultas?|consultar|detalles|asesoramiento|presupuesto|precios?|cotizaciones?)\b/.test(s))return true;
+ if(/\b(?:como (?:es|funciona|seria)|(?:me )?(?:explicas|explican|contas|cuentan) como|(?:cuanto|cuantos) (?:sale|cuesta|tarda)|(?:cuales|que) (?:son los|son las)?\s*(?:requisitos|condiciones)|me interesa)\b/.test(s))return true;
+ return /\b(?:motos?|autos?|automoviles?|camionetas?|vehiculos?|financi(?:acion|ar|ado)|cuotas?|entrega pactada|0\s*km|hilux|corolla|etios|yaris|cronos|amarok|ranger|duster|tornado|benelli|triax|valle automotores)\b/.test(s);
+}
 const allowed = new Set(['start','send_buttons','send_list','collect_input','send_message','handoff','end']);
 export function supportedFlow(flow) {
  if (!flow || !Array.isArray(flow.nodes) || !flow.nodes.length || flow.nodes.length > 100) return false;

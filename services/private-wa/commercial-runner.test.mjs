@@ -47,3 +47,12 @@ test('idle reminder is once and handoff ends without sending to anyone else',asy
  f.state().lastPromptAt=Date.now()-601000;await f.bot.tick(f.session);
  assert.equal(f.state().status,'timeout');assert.equal(f.sent.length,2);
 });
+
+test('simple greetings start only genuinely new unsaved direct chats',async()=>{
+ for(const input of ['Hola','Buenas','Info','¿Me pasás más info?']){
+  const f=fixture();await f.inbound(input);assert.equal(f.sent.length,1,input);assert.equal(f.state().status,'active');
+  for(const cfg of [{previous:true},{saved:true},{archived:true},{group:true}]){
+   const excluded=fixture(cfg);await excluded.inbound(input);assert.equal(excluded.sent.length,0,input);
+  }
+ }
+});

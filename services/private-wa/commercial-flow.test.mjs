@@ -32,3 +32,12 @@ test('personal greeting does not activate and invalid replies do not advance',()
  assert.equal(replyToRun(s,'auto','m1',1),null);
  assert.equal(supportedFlow({...flow,nodes:[...flow.nodes,{node_key:'x',node_type:'http_request',config:{}}]}),false);
 });
+
+test('short greetings and generic enquiries qualify as openings',()=>{
+ for(const input of ['Hola','¡Hola! 👋','Holaaa','Buenas','Buen día','Buenos días','Buenas tardes','Hola buenas noches','Info','Información','Más info','¿Me pasás más info?','Hola quiero información','Me gustaría recibir más información sobre esto','¿Me contás cómo funciona?','¿Cómo funciona?','Me interesa','Quisiera consultar','¿Cuáles son los requisitos?']){
+  assert.equal(isCommercialOpening(input),true,input);
+ }
+ for(const input of ['Hola, ¿cómo estás?','Te equivocaste de número','Soy tu primo','Feliz cumpleaños','Gracias','', '👋']){
+  assert.equal(isCommercialOpening(input),false,input);
+ }
+});
