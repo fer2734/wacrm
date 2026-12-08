@@ -34,7 +34,7 @@ test('existing, saved, archived and personal chats are ignored',async()=>{
  for(const cfg of [{previous:true},{saved:true},{archived:true},{group:true}]){
   const f=fixture(cfg);await f.inbound('Quiero financiar un auto');assert.equal(f.sent.length,0);
  }
- const f=fixture();await f.inbound('Hola, cómo estás');assert.equal(f.sent.length,0);
+ const f=fixture();await f.inbound('Hola, cómo estás');assert.equal(f.sent.length,1);
 });
 test('manual intervention stops the private bot',async()=>{
  const f=fixture();await f.inbound('Quiero comprar una moto');await f.inbound('Te atiendo personalmente','manual',true);
@@ -49,10 +49,15 @@ test('idle reminder is once and handoff ends without sending to anyone else',asy
 });
 
 test('simple greetings start only genuinely new unsaved direct chats',async()=>{
- for(const input of ['Hola','Buenas','Info','¿Me pasás más info?']){
+ for(const input of ['Hola','Buenas','Info','¿Me pasás más info?','👍','Tengo una duda','1000000']){
   const f=fixture();await f.inbound(input);assert.equal(f.sent.length,1,input);assert.equal(f.state().status,'active');
   for(const cfg of [{previous:true},{saved:true},{archived:true},{group:true}]){
    const excluded=fixture(cfg);await excluded.inbound(input);assert.equal(excluded.sent.length,0,input);
   }
  }
+});
+
+test('media openings qualify, system notifications do not',async()=>{
+ const f=fixture();const sys={id:{_serialized:'sys'},type:'e2e_notification',fromMe:false,timestamp:Math.floor(Date.now()/1000)};f.history.push(sys);await f.bot.handle(f.session,f.chat,sys);assert.equal(f.sent.length,0);
+ const media={id:{_serialized:'media'},type:'ptt',body:'',fromMe:false,timestamp:Math.floor(Date.now()/1000)};f.history.push(media);await f.bot.handle(f.session,f.chat,media);assert.equal(f.sent.length,1);
 });
