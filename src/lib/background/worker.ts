@@ -11,17 +11,39 @@ export function startFollowupWorker(){if(host.valleFollowupWorker?.started)retur
 }
 
 async function processAgendaEmails(){
- const key=process.env.BREVO_API_KEY,sender=process.env.BREVO_SENDER_EMAIL;if(!key||!sender)return;
- const db=supabaseAdmin();const now=new Date().toISOString();
- const {data,error}=await db.from('advisor_tasks').select('id,user_id,account_id,title,starts_at,email_alarm_fired_for').eq('completed',false).lte('starts_at',now).gte('starts_at',new Date(Date.now()-86400000).toISOString()).order('starts_at').limit(250);
- if(error)throw new Error('Agenda email query failed');
- for(const task of (data??[]).filter(t=>t.email_alarm_fired_for!==t.starts_at).slice(0,20)){
-  const {data:profile}=await db.from('profiles').select('email').eq('user_id',task.user_id).eq('account_id',task.account_id).maybeSingle();
-  const {data:auth}=await db.auth.admin.getUserById(task.user_id);
-  const email=auth.user?.email;if(!profile?.email||!email||!auth.user?.email_confirmed_at||email.toLowerCase()!==profile.email.trim().toLowerCase())continue;
-  let claim=db.from('advisor_tasks').update({email_alarm_fired_for:task.starts_at}).eq('id',task.id).eq('starts_at',task.starts_at).eq('completed',false);
-  claim=task.email_alarm_fired_for===null?claim.is('email_alarm_fired_for',null):claim.eq('email_alarm_fired_for',task.email_alarm_fired_for);
-  const {data:claimed,error:ce}=await claim.select('id').maybeSingle();if(ce){console.error('[agenda-email] claim failed',ce.code);continue;}if(!claimed)continue;
-  try{const when=new Date(task.starts_at).toLocaleString('es-AR',{timeZone:'America/Argentina/Salta'});const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':key,'Content-Type':'application/json'},body:JSON.stringify({sender:{email:sender,name:process.env.BREVO_SENDER_NAME||'Valle Automotores'},to:[{email}],subject:'Recordatorio de agenda | Valle Automotores',textContent:'Tenés una actividad agendada: '+task.title+'\nFecha y hora: '+when+'\nhttps://crm.valleautomotores.tech/agenda'}),signal:AbortSignal.timeout(15000)});if(response.status===429)await db.from('advisor_tasks').update({email_alarm_fired_for:task.email_alarm_fired_for}).eq('id',task.id).eq('email_alarm_fired_for',task.starts_at);else if(!response.ok)console.error('[agenda-email] Brevo HTTP',response.status);}catch{console.warn('[agenda-email] send outcome uncertain');}
- }
+ const key=process.env.BREVO_API_KEY,sender=process.env.BREVO_SENDER_EMAIL;
+ if(!key||!sender)throw new Error('Agenda email provider is not configured');
+ const db=supabaseAdmin(),now=new Date().toISOString();
+ const {error:stale}=await db.from('agenda_email_outbox').update({status:'uncertain',last_error:'Worker interrupted during send'}).eq('status','sending').lt('claimed_at',new Date(Date.now()-300000).toISOString());
+ if(stale)throw new Error('Agenda queue recovery unavailable');
+ const {data:jobs,error}=await db.from('agenda_email_outbox').select('*').eq('status','pending').lte('next_attempt_at',now).order('next_attempt_at').limit(10);
+ if(error)throw new Error('Agenda email queue unavailable');
+ await Promise.all((jobs??[]).map(async job=>{
+  const {data:claimed,error:ce}=await db.from('agenda_email_outbox').update({status:'sending',claimed_at:now,attempts:job.attempts+1}).eq('notification_id',job.notification_id).eq('status','pending').select('notification_id').maybeSingle();
+  if(ce)throw new Error('Agenda email claim failed');
+  if(!claimed)return;
+  const finish=async(fields:Record<string,unknown>)=>{
+   const {error:e}=await db.from('agenda_email_outbox').update(fields).eq('notification_id',job.notification_id).eq('status','sending');
+   if(e)throw new Error('Agenda email result write failed');
+  };
+  const retry=()=>job.attempts<4?{status:'pending',next_attempt_at:new Date(Date.now()+60000*2**job.attempts).toISOString(),last_error:'Temporary lookup or rate limit'}:{status:'failed',last_error:'Retry limit reached'};
+  let dispatching=false;
+  try{
+   const {data:profile,error:pe}=await db.from('profiles').select('email').eq('user_id',job.user_id).eq('account_id',job.account_id).maybeSingle();
+   const {data:auth,error:ae}=await db.auth.admin.getUserById(job.user_id);
+   const {data:task,error:te}=await db.from('advisor_tasks').select('title,starts_at,completed,email_alarm_fired_for').eq('id',job.task_id).eq('user_id',job.user_id).eq('account_id',job.account_id).maybeSingle();
+   if(pe||ae||te){await finish(retry());return;}
+   const email=auth.user?.email;
+   const starts=Date.parse(job.starts_at);
+   if(!task||task.completed||Date.parse(task.starts_at)!==starts||(job.phase==='before'&&Date.now()>=starts)||Date.now()-starts>86400000||(job.phase==='due'&&task.email_alarm_fired_for&&Date.parse(task.email_alarm_fired_for)===starts)){await finish({status:'skipped',last_error:'Activity completed, rescheduled, expired or previously claimed'});return;}
+   if(!profile?.email||!email||!auth.user?.email_confirmed_at||email.toLowerCase()!==profile.email.trim().toLowerCase()){await finish({status:'skipped',last_error:'No verified registered email'});return;}
+   const when=new Date(starts).toLocaleString('es-AR',{timeZone:'America/Argentina/Salta'});
+   const heading=job.phase==='before'?'Próxima actividad de agenda':'Es la hora de tu actividad';
+   dispatching=true;
+   const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':key,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({sender:{email:sender,name:process.env.BREVO_SENDER_NAME||'Valle Automotores'},to:[{email}],subject:heading+' | Valle Automotores',textContent:heading+': '+task.title+'\\nFecha y hora: '+when+'\\nhttps://crm.valleautomotores.tech/agenda'}),signal:AbortSignal.timeout(15000)});
+   if(response.ok){const result=await response.json().catch(()=>({}));await finish({status:'sent',sent_at:new Date().toISOString(),provider_id:result.messageId??null,last_error:null});}
+   else if(response.status===429)await finish(retry());
+   else await finish({status:response.status>=500?'uncertain':'failed',last_error:'Brevo HTTP '+response.status});
+  }catch{await finish(dispatching?{status:'uncertain',last_error:'Send outcome unknown'}:retry());}
+ }));
 }
