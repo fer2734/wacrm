@@ -25,7 +25,7 @@ export function createPrivateBot({callback,write,idOf}){
   }catch(e){
    console.error('[private-wa-bot] send failed');
    const cur=await context(s,id);
-   if(cur.state?.status==='active')await save(s,id,cur.revision,{...cur.state,status:'error',reason:'send_failed'});
+   if(cur.state?.status==='active')await save(s,id,cur.revision,{...cur.state,status:'error',reason:'send_failed_needs_review'});
   }
  }
  async function cancel(s,chat,reason='manual_reply'){
@@ -59,10 +59,10 @@ export function createPrivateBot({callback,write,idOf}){
   if(Date.now()-Number(m.timestamp)*1000>(recovery?86400000:120000))return;
   try{
    const contact=await chat.getContact();
-   if(!contact||contact.isMyContact||contact.isMe||contact.isGroup)return;
+   if(!contact||contact.isMe||contact.isGroup)return;
    const recent=(await chat.fetchMessages({limit:10})).filter(human);
    if(!recent.length||recent.some(x=>x.fromMe)||msgId(recent[0])!==mid)return;
-  }catch{return;}
+  }catch(e){console.error('[private-wa-bot] eligibility check failed');throw e;}
   const run=newRun(cur.flow,m.body||('Mensaje recibido: '+m.type),mid);
   if(!run||run.status!=='active')return;
   run.seenInboundIds=[mid];
