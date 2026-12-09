@@ -30,8 +30,8 @@ test('first inbound starts and outbound bot echo does not stop run',async()=>{
  await f.inbound('1','in-2');assert.equal(f.state().status,'completed');assert.equal(f.sent.length,2);
  assert.match(f.sent[1],/mismo WhatsApp/);
 });
-test('existing, saved, archived and personal chats are ignored',async()=>{
- for(const cfg of [{previous:true},{saved:true},{archived:true},{group:true}]){
+test('existing, archived and group chats are ignored; new saved contacts qualify',async()=>{
+ for(const cfg of [{previous:true},{archived:true},{group:true}]){
   const f=fixture(cfg);await f.inbound('Quiero financiar un auto');assert.equal(f.sent.length,0);
  }
  const f=fixture();await f.inbound('Hola, cómo estás');assert.equal(f.sent.length,1);
@@ -48,10 +48,10 @@ test('idle reminder is once and handoff ends without sending to anyone else',asy
  assert.equal(f.state().status,'timeout');assert.equal(f.sent.length,2);
 });
 
-test('simple greetings start only genuinely new unsaved direct chats',async()=>{
+test('simple greetings start only genuinely new direct chats',async()=>{
  for(const input of ['Hola','Buenas','Info','¿Me pasás más info?','👍','Tengo una duda','1000000']){
   const f=fixture();await f.inbound(input);assert.equal(f.sent.length,1,input);assert.equal(f.state().status,'active');
-  for(const cfg of [{previous:true},{saved:true},{archived:true},{group:true}]){
+  for(const cfg of [{previous:true},{archived:true},{group:true}]){
    const excluded=fixture(cfg);await excluded.inbound(input);assert.equal(excluded.sent.length,0,input);
   }
  }
@@ -61,3 +61,5 @@ test('media openings qualify, system notifications do not',async()=>{
  const f=fixture();const sys={id:{_serialized:'sys'},type:'e2e_notification',fromMe:false,timestamp:Math.floor(Date.now()/1000)};f.history.push(sys);await f.bot.handle(f.session,f.chat,sys);assert.equal(f.sent.length,0);
  const media={id:{_serialized:'media'},type:'ptt',body:'',fromMe:false,timestamp:Math.floor(Date.now()/1000)};f.history.push(media);await f.bot.handle(f.session,f.chat,media);assert.equal(f.sent.length,1);
 });
+
+test('new saved contact qualifies without prior conversation',async()=>{const f=fixture({saved:true});await f.inbound('Hola');assert.equal(f.sent.length,1);});
