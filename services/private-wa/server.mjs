@@ -20,6 +20,40 @@ const slotFolder=s=>folder(s.account,s.user,s.inbox);
 const authFolder=s=>s.authDir?path.join(slotFolder(s),s.authDir):slotFolder(s);
 async function saveSession(s){await fs.mkdir(slotFolder(s),{recursive:true,mode:0o700});const file=path.join(slotFolder(s),'session.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify({account:s.account,user:s.user,inbox:s.inbox,authDir:s.authDir,expectedPhone:s.expectedPhone,pairPhone:s.pairPhone}),{mode:0o600});await fs.rename(tmp,file);}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function bounded(work,ms,label){
+ let timer;return Promise.race([Promise.resolve().then(work),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(label+' timeout')),ms);})]).finally(()=>clearTimeout(timer));
+}
+// Never start two Chromium instances against the same persistent profile.
+// If Chromium cannot close, let Docker restart this worker with its mounted volume intact.
+async function destroyClient(client){
+ if(!client)return;
+ try{await bounded(()=>client.destroy(),15000,'browser close');}
+ catch(e){
+  const proc=client.pupBrowser?.process?.();
+  if(proc&&proc.exitCode===null&&proc.signalCode===null){try{proc.kill('SIGKILL');}catch{}}
+  console.error('[private-wa] browser close stalled; restarting worker to preserve profile');
+  process.exit(1);
+ }
+}
+async function savedSlot(account,user,inbox){
+ try{
+  const saved=JSON.parse(await fs.readFile(path.join(folder(account,user,inbox),'session.json'),'utf8'));
+  if(saved.account!==account||saved.user!==user||saved.inbox!==inbox||!/^\d{8,18}$/.test(saved.expectedPhone||'')||(saved.authDir&&!/^attempt-[a-f0-9-]{36}$/i.test(saved.authDir)))return null;
+  return saved;
+ }catch(e){if(e.code!=='ENOENT')console.warn('[private-wa] restore marker unreadable',inbox);return null;}
+}
+const startingSlots=new Map();
+let supervisorAt=Date.now();
+function recordHealth(s){
+ const snapshot={status:s.status,requiresLink:!!s.requiresLink,attempts:s.failures||0,lastHealthAt:s.lastHealthAt||null,lastConnectedAt:s.lastConnectedAt||null,diagnostic:s.failureKind||null,at:new Date().toISOString()};
+ // No authentication information or message content in diagnostics.
+ s.healthWrite=(s.healthWrite||Promise.resolve()).catch(()=>{}).then(async()=>{
+  await fs.mkdir(slotFolder(s),{recursive:true,mode:0o700});
+  const target=path.join(slotFolder(s),'health.json'),tmp=target+'.tmp';
+  await fs.writeFile(tmp,JSON.stringify(snapshot),{mode:0o600});await fs.rename(tmp,target);
+ }).catch(()=>{});
+}
+
 const human=m=>!!m&&!['e2e_notification','notification_template','notification','gp2','protocol','revoked','ciphertext','call_log','unknown'].includes(m.type);
 const date=t=>new Date(Number(t)*1000).toISOString();
 const idOf=o=>o?._serialized||o?.id?._serialized||'';
@@ -86,7 +120,7 @@ async function sync(s,backfill=false){
   for(const chat of chats){
    if(s.closed||s.status!=='connected')break;
    const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
-   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){await write(s,chat,[],null,true);if(chat.unreadCount>0&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
+   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){if(chat.unreadCount>0||s.recover)await write(s,chat,[],null,true);if((chat.unreadCount>0||s.recover)&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
    let limit=backfill?2500:old?.sync_cursor?30:250,messages=await chat.fetchMessages({limit});
    while(!backfill&&old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
     limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
@@ -97,7 +131,7 @@ async function sync(s,backfill=false){
    if((backfill||!old?.sync_cursor||idx<0)&&messages.length>=limit)s.historyLimited=true;
    const tail=messages.at(-1);
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
-   if(!backfill&&chat.unreadCount>0){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
+   if(!backfill&&(chat.unreadCount>0||s.recover||fresh.some(m=>human(m)&&!m.fromMe))){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
   if(s.status==='connected')s.recover=false;
  }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
@@ -145,7 +179,7 @@ async function connect(s){
  try{await clearOrphanedLock(s);}catch(e){console.warn('[private-wa] orphan lock check',s.inbox,failureKind(e));}
  s.connecting=false;
  if(s.closed||s.client)return;
- const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,timeout:60000,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
+ const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{protocolTimeout:45000,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,timeout:60000,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
  s.client=client;
  const alive=()=>!s.closed&&s.client===client;
  client.on('authenticated',()=>{if(alive()){s.status=s.expectedPhone?'reconnecting':'starting';s.qr=null;s.code=null;s.startedAt=Date.now();}});
@@ -176,7 +210,7 @@ async function bindReady(s,client){
   await saveSession(s);
   if(s.closed||s.client!==client)return;
   s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.failureKind=null;s.requiresLink=false;s.lastConnectedAt=new Date().toISOString();s.lastHealthAt=s.lastConnectedAt;s.healthFailures=0;
-  console.info('[private-wa] connected',s.inbox);
+  console.info('[private-wa] connected',s.inbox);recordHealth(s);
   void sync(s);
  }catch(e){
   if(!s.closed&&s.client===client){s.status='binding';s.error='WhatsApp autenticado; reintentando asociación con el CRM.';}
@@ -184,23 +218,32 @@ async function bindReady(s,client){
  }finally{s.bindingPending=false;}
 }
 async function reconnect(s,loggedOut){
- if(s.reconnecting||s.closed)return;s.reconnecting=true;
+ if(s.reconnecting||s.closed)return;s.reconnecting=true;s.reconnectAt=Date.now();
  const c=s.client;s.client=null;s.qr=null;s.code=null;s.status=loggedOut?'requires_link':'reconnecting';s.requiresLink=loggedOut;s.recover=!!s.expectedPhone;s.error=loggedOut?'WhatsApp revocó la sesión. Volvé a vincular el teléfono.':'Conexión interrumpida. Reconectando automáticamente.';console.warn('[private-wa] disconnected',s.inbox,loggedOut?'logout':'retry');
- try{await c?.destroy();}catch{}
+ recordHealth(s);await destroyClient(c);
  s.reconnecting=false;
  if(!loggedOut&&!s.closed){s.failures=(s.failures||0)+1;clearTimeout(s.timer);s.timer=setTimeout(()=>{s.timer=null;void connect(s);},Math.min(60000,4000*2**Math.min(s.failures-1,4)));}
 }
 async function stop(s,logout=false){
  if(!s)return;
  s.closed=true;clearTimeout(s.timer);const client=s.client;s.client=null;s.qr=null;s.code=null;
- if(client){try{if(logout&&s.status==='connected')await client.logout();else await client.destroy();}catch{try{await client.destroy();}catch{}}}
+ if(client){if(logout&&s.status==='connected'){try{await bounded(()=>client.logout(),15000,'logout');}catch{await destroyClient(client);}}else await destroyClient(client);}
 }
 async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
+ const k=key(account,user,inbox);
+ if(startingSlots.has(k))return startingSlots.get(k);
+ const job=startSlot(account,user,inbox,pairPhone,expectedPhone,restore).finally(()=>startingSlots.delete(k));
+ startingSlots.set(k,job);return job;
+}
+async function startSlot(account,user,inbox,pairPhone,expectedPhone,restore=null){
  const k=key(account,user,inbox),old=sessions.get(k);
  if(old?.status==='connected'||old?.status==='binding')return old;
  if(old&&old.pairPhone===(pairPhone||null)&&['starting','pairing'].includes(old.status))return old;
- if(old&&!old.requiresLink&&old.expectedPhone&&!pairPhone&&old.status==='reconnecting'&&(old.failures||0)<3){if(!old.reconnecting&&!old.client&&!old.connecting){clearTimeout(old.timer);void connect(old);}return old;}
+ if(old&&!pairPhone&&old.expectedPhone&&!old.requiresLink){if(!old.reconnecting&&!old.client&&!old.connecting&&!old.timer){void connect(old);}return old;}
+ // A status/start request must never discard a recoverable stored profile.
+ if(!pairPhone&&!restore){restore=await savedSlot(account,user,inbox);if(restore&&expectedPhone&&restore.expectedPhone!==expectedPhone)throw Error('Stored account mismatch');}
  if(old){await stop(old);}
+ if(restore)expectedPhone=restore.expectedPhone;
  const s={account,user,inbox,status:'starting',client:null,qr:null,code:null,phone:null,closed:false,pairPhone:pairPhone||null,expectedPhone:expectedPhone||null,authDir:restore?restore.authDir||null:'attempt-'+crypto.randomUUID(),events:Promise.resolve(),syncing:false,recover:!!restore};
  sessions.set(k,s);
  // Keep the last established restore marker until a replacement is authenticated.
@@ -213,7 +256,12 @@ function auth(req){const a=Buffer.from((req.headers.authorization||'').replace(/
 async function read(req){const chunks=[];let n=0;for await(const c of req){n+=c.length;if(n>23_000_000)throw Error('Payload too large');chunks.push(c);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
 const state=s=>({lastHealthAt:s?.lastHealthAt||null,status:s?.status||'not_connected',requiresLink:!!s?.requiresLink,attempts:s?.failures||0,diagnostic:s?.failureKind||null,lastConnectedAt:s?.lastConnectedAt||null,error:s?.error||null,pairPhone:s?.pairPhone||null,qr:s?.qr||null,code:s?.code||null,phone:s?.phone||null,syncing:!!s?.syncing,syncError:!!s?.syncError,historyLimited:!!s?.historyLimited});
 http.createServer(async(req,res)=>{
- if(req.url==='/health')return response(res,200,{ok:true});
+ if(req.url==='/health'){
+  const now=Date.now(),all=[...sessions.values()].filter(s=>!s.closed);
+  const stuck=all.filter(s=>(s.reconnecting&&now-(s.reconnectAt||now)>45000)||(s.status==='connected'&&now-Date.parse(s.lastHealthAt||0)>90000));
+  const ok=now-supervisorAt<60000&&!stuck.length;
+  return response(res,ok?200:503,{ok,sessions:all.length,connected:all.filter(s=>s.status==='connected').length,recovering:all.filter(s=>['starting','reconnecting','binding'].includes(s.status)).length,requiresLink:all.filter(s=>s.requiresLink).length,stuck:stuck.length});
+ }
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
  try{
  const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|new-chat|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
@@ -286,8 +334,7 @@ http.createServer(async(req,res)=>{
 const root=path.join(dir,'web-inbox');await fs.mkdir(root,{recursive:true,mode:0o700});
 async function restoreSlot(account,user,inbox){
  try{
-  const saved=JSON.parse(await fs.readFile(path.join(folder(account,user,inbox),'session.json'),'utf8'));
-  if(saved.authDir&&!/^attempt-[a-f0-9-]{36}$/i.test(saved.authDir))return;
+  const saved=await savedSlot(account,user,inbox);if(!saved)return;
   // Restore established sessions only; unfinished QR/code requests are never revived after restart.
   if(saved.expectedPhone)await start(account,user,inbox,null,saved.expectedPhone,saved);
  }catch{}
@@ -300,7 +347,7 @@ async function checkHealth(s){
   const st=await Promise.race([client.getState(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('health timeout')),10000);})]);
   if(s.closed||s.client!==client)return;
   if(st!=='CONNECTED')throw Error('nonconnected');
-  s.lastHealthAt=new Date().toISOString();s.healthFailures=0;
+  s.lastHealthAt=new Date().toISOString();s.healthFailures=0;recordHealth(s);
  }catch{
   if(s.closed||s.client!==client)return;
   s.healthFailures=(s.healthFailures||0)+1;
@@ -308,8 +355,9 @@ async function checkHealth(s){
  }finally{clearTimeout(timer);s.healthPending=false;}
 }
 setInterval(()=>{for(const s of sessions.values())void sync(s);},60000).unref();
-setInterval(()=>{for(const s of sessions.values()){
+setInterval(()=>{supervisorAt=Date.now();for(const s of sessions.values()){
  if(s.closed)continue;
+ if(s.reconnecting&&Date.now()-(s.reconnectAt||Date.now())>45000){console.error('[private-wa] stuck reconnect; restarting worker',s.inbox);process.exit(1);}
  if(s.status==='connected')void checkHealth(s);
  if(s.status==='binding'&&s.client&&!s.bindingPending)void bindReady(s,s.client).catch(()=>{});
  if(['starting','reconnecting'].includes(s.status)&&s.client&&Date.now()-s.startedAt>180000)void reconnect(s,false);
