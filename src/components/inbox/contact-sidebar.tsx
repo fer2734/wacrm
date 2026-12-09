@@ -14,12 +14,15 @@ function ContactDetails({contact,conversationId}:{contact:Contact;conversationId
  const localPhone=(contact.phone??'').replace(/^\+?549(?=\d{10}$)/,'');
  return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-2 text-xs">
  <h3 className="mb-1.5 shrink-0 font-semibold">Seguimiento del cliente</h3>
- <section className="mb-1.5 shrink-0 rounded-lg border border-border p-1.5">
-  <h4 className="mb-1 font-semibold">Nueva nota</h4><Textarea value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-12 resize-y text-xs" placeholder="Agregar nota para el seguimiento"/><Button variant="outline" size="sm" className="mt-1 h-7 w-full text-xs" disabled={saving||!note.trim()} onClick={()=>void add()}>Guardar nota</Button>
-
- </section>
  {conversationId&&<div className="mb-1.5 min-w-0 shrink-0 rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id}/></div>}
-  <div className="shrink-0 space-y-1"><h4 className="font-semibold">Notas guardadas ({notes.length})</h4>{notes.length===0?<p className="text-muted-foreground">Sin notas anteriores.</p>:notes.map(n=><article key={n.id} className="rounded-lg border border-border p-2"><NoteContent value={n.note_text}/><time className="mt-1 block text-[.68rem] text-muted-foreground">{new Date(n.created_at).toLocaleString('es-AR')}</time></article>)}</div>
+ <section className="min-w-0 shrink-0 rounded-lg border border-border p-1.5" aria-label="Notas del cliente">
+  <h4 className="mb-1 text-xs font-semibold">Notas ({notes.length})</h4>
+  <div className="flex min-w-0 items-end gap-1">
+   <Textarea aria-label="Nueva nota" value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-10 min-w-0 flex-1 resize-y px-1.5 py-1 text-[11px] leading-tight" placeholder="Agregar nota…"/>
+   <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1 px-2 text-[11px]" disabled={saving||!note.trim()} onClick={()=>void add()}><Save className="size-3" aria-hidden="true"/>{saving?"Guardando…":"Guardar"}</Button>
+  </div>
+  {notes.length===0?<p className="mt-1 text-[10px] text-muted-foreground">Sin notas anteriores.</p>:<div className="mt-1 max-h-28 space-y-0.5 overflow-y-auto border-t border-border/70 pr-1" aria-label="Notas guardadas">{notes.map(n=><article key={n.id} className="min-w-0 break-words border-b border-border/60 py-1 text-[11px] leading-tight last:border-0 [overflow-wrap:anywhere]"><time className="mb-0.5 block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(new Date(n.created_at))} · {historyTime.format(new Date(n.created_at))}</time><NoteContent value={n.note_text}/></article>)}</div>}
+ </section>
 
  <details className="mt-1.5 shrink-0 rounded-lg border border-border p-1.5">
  <summary className="cursor-pointer text-xs font-semibold">Datos del contacto y agenda</summary>
@@ -55,7 +58,7 @@ function StageHistory({contactId}:{contactId:string}){
  {failed&&<p className="text-[10px] text-muted-foreground">No se pudo actualizar el historial.</p>}
  {!rows&&!failed&&<p className="text-[10px] text-muted-foreground">Cargando…</p>}
  {rows?.length===0&&<p className="text-[10px] text-muted-foreground">Todavía no hay cambios registrados.</p>}
- {!!rows?.length&&<div className="max-h-44 space-y-0.5 overflow-y-auto pr-1">{rows.map(row=>{const at=new Date(row.changed_at);return <div key={row.id} className="border-b border-border/60 py-1 last:border-0"><time dateTime={row.changed_at} className="block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(at)} · {historyTime.format(at)}</time><p className="break-words text-[11px] leading-tight">{row.event_type==="assignment"&&<span className="font-medium text-primary">Derivación · </span>}<span className="text-muted-foreground">{row.previous_stage||'Sin estado'} → </span><span className="font-medium">{row.new_stage}</span>{row.event_type==="assignment"&&row.actor_name&&<span className="block text-[10px] text-muted-foreground">Por {row.actor_name}</span>}</p></div>})}</div>}
+ {!!rows?.length&&<div className="max-h-28 space-y-0.5 overflow-y-auto pr-1">{rows.map(row=>{const at=new Date(row.changed_at);return <div key={row.id} className="border-b border-border/60 py-1 last:border-0"><time dateTime={row.changed_at} className="block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(at)} · {historyTime.format(at)}</time><p className="break-words text-[11px] leading-tight">{row.event_type==="assignment"&&<span className="font-medium text-primary">Derivación · </span>}<span className="text-muted-foreground">{row.previous_stage||'Sin estado'} → </span><span className="font-medium">{row.new_stage}</span>{row.event_type==="assignment"&&row.actor_name&&<span className="block text-[10px] text-muted-foreground">Por {row.actor_name}</span>}</p></div>})}</div>}
  {rows?.length===50&&<p className="mt-1 text-[10px] text-muted-foreground">Últimos 50 cambios.</p>}
  </section>;
 }
