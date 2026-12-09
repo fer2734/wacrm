@@ -1,10 +1,12 @@
 "use client";
+import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { GitBranch, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useCan } from "@/hooks/use-can";
+import {useAuth} from "@/hooks/use-auth";
 import { needsStageReview } from "@/lib/flows/stage-review";
 import type { PipelineStage } from "@/types";
 
@@ -13,6 +15,7 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
  const instanceId=useId();
  const supabase=useMemo(()=>createClient(),[]);
  const canEdit=useCan("send-messages");
+ const {accountId,user}=useAuth();
  const [stages,setStages]=useState<PipelineStage[]>([]);
  const [stageId,setStageId]=useState("");
  const [reviewedAt,setReviewedAt]=useState<string|null>(null);
@@ -22,24 +25,25 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
  const [saving,setSaving]=useState(false);
  const [failed,setFailed]=useState(false);
  const load=useCallback(async()=>{
-  const [stageResult,dealResult,archiveResult]=await Promise.all([
-   supabase.from("pipeline_stages").select("*").order("position"),
+  if(!accountId||!user?.id)throw Error("No session");
+  const [catalog,dealResult,archiveResult]=await Promise.all([
+   loadStageCatalog(accountId,user.id),
    supabase.from("deals").select("stage_id,pipeline_id,stage_reviewed_at").eq("conversation_id",conversationId).order("created_at").limit(1),
    supabase.from("conversation_archives").select("conversation_id").eq("conversation_id",conversationId).limit(1)
   ]);
-  return {stageResult,dealResult,archiveResult};
- },[supabase,conversationId]);
+  return {catalog,dealResult,archiveResult};
+ },[supabase,conversationId,accountId,user?.id]);
  useEffect(()=>{
   let cancelled=false;let request=0;
   const sync=async()=>{
    const ticket=++request;
    try {
-    const {stageResult,dealResult,archiveResult}=await load();
+    const {catalog,dealResult,archiveResult}=await load();
     if(cancelled||ticket!==request)return;
     setArchiveState(archiveResult.error?null:{id:conversationId,archived:!!archiveResult.data?.length});
-    if(stageResult.error||dealResult.error){setFailed(true);return;}
+    if(dealResult.error){setFailed(true);return;}
     const deal=dealResult.data?.[0];
-    setStages((stageResult.data??[]).filter(s=>s.pipeline_id===deal?.pipeline_id));
+    setStages(catalog.filter(s=>s.pipeline_id===deal?.pipeline_id));
     setStageId(deal?.stage_id??"");setReviewedAt(deal?.stage_reviewed_at??null);setFailed(false);setNow(Date.now());
    }catch{if(!cancelled&&ticket===request)setFailed(true);}
    finally{if(!cancelled&&ticket===request)setLoading(false);}
