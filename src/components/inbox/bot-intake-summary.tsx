@@ -9,19 +9,19 @@ const labels: Array<[string, string]> = [
   ["nombre", "Nombre"],
   ["localidad", "Localidad"],
   ["tipo_vehiculo", "Vehículo"],
-  ["vehiculo", "Vehículo solicitado"],
+  ["vehiculo", "Modelo solicitado"],
   ["marca", "Marca"],
   ["modelo", "Modelo"],
-  ["anios", "Años aproximados"],
-  ["year", "Años aproximados"],
+  ["anios", "Año"],
+  ["year", "Año"],
   ["cilindrada", "Cilindrada"],
-  ["tiene_capital", "Tiene entrega"],
-  ["capital", "Capital disponible"],
+  ["tiene_capital", "Entrega"],
+  ["capital", "Capital"],
   ["tipo_operacion", "Operación"],
   ["operacion", "Operación"],
   ["cuota", "Cuota mensual"],
-  ["usado", "Usado para entregar"],
-  ["additional_details", "Información complementaria"],
+  ["usado", "Usado"],
+  ["additional_details", "Detalles"],
 ];
 
 export function BotIntakeSummary({ conversationId, contactId }: { conversationId: string; contactId?: string }) {
@@ -51,23 +51,23 @@ export function BotIntakeSummary({ conversationId, contactId }: { conversationId
 
   const rows = labels
     .filter(([key]) => vars?.[key] != null && String(vars[key]).trim().length > 0)
-    .map(([key, label]) => ({ key, label, value: String(vars?.[key]).replace(/^"|"$/g, "").slice(0, 600) }));
+    .map(([key, label]) => ({ key, label, value: String(vars?.[key]).replace(/^"|"$/g, "") }));
 
   return (
-    <section aria-label="Resumen del filtro del bot" className="shrink-0 border-b border-border bg-card px-2 py-1.5 sm:px-4">
+    <section aria-label="Resumen del BOT" className="min-w-0 shrink-0 bg-card px-2 py-1.5">
       <h3 className="mb-1 flex items-center gap-1 text-xs font-semibold text-foreground">
-        <ClipboardList className="size-4 text-primary" /> Resumen del flujo
+        <ClipboardList className="size-3.5 shrink-0 text-primary" /> Resumen del BOT
       </h3>
-      {salesInfo!==null && <div className="mb-3 rounded-md border border-border bg-muted p-2"><p className="mb-1 text-xs font-semibold">Información comercial actualizada</p><p className="whitespace-pre-wrap break-words text-xs">{salesInfo||"Sin información"}</p></div>}
-      {loading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando filtro...</p>
+      {salesInfo!==null && <div className="mb-1.5 rounded-md border border-border bg-muted/40 px-1.5 py-1"><p className="text-[10px] font-semibold text-muted-foreground">Información comercial actualizada</p><p className="whitespace-pre-wrap break-words text-[11px] leading-tight [overflow-wrap:anywhere]">{salesInfo||"Sin información"}</p></div>}
+      {loading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando resumen...</p>
         : error ? <p className="text-xs text-destructive">No se pudo consultar el resumen del bot.</p>
         : rows.length === 0 ? <p className="text-xs text-muted-foreground">No hay respuestas del flujo registradas.</p>
-        : <><dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-md border border-border bg-background p-2 text-xs">
-            {rows.map(row => <div key={row.key} className="min-w-0">
-              <dt className="text-xs font-semibold text-muted-foreground">{row.label}</dt>
-              <dd className="break-words font-medium text-foreground">{row.value}</dd>
+        : <dl className="grid grid-cols-2 gap-x-2 gap-y-1 rounded-md border border-border bg-muted/25 px-1.5 py-1.5">
+            {rows.map(row => <div key={row.key} className={`min-w-0 text-[11px] leading-[1.3] [overflow-wrap:anywhere] ${row.value.length>28||row.key==="usado"||row.key==="additional_details"?"col-span-2":""}`}>
+              <dt className="inline font-medium text-muted-foreground">{row.label}: </dt>
+              <dd className="inline whitespace-pre-wrap font-semibold text-foreground">{row.value}</dd>
             </div>)}
-          </dl></>}
+          </dl>}
     </section>
   );
 }
