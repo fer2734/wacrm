@@ -23,15 +23,15 @@ export function AdvisorAgenda({contactId}:{contactId?:string|null}){
  <div className="flex flex-wrap items-center justify-between gap-1 border-b border-border px-2">
  <div role="group" aria-label="Estado de actividades" className="flex gap-1">{(['pending','completed'] as const).map(v=><button type="button" key={v} aria-pressed={tab===v} onClick={()=>setTab(v)} className={`border-b-2 px-2 py-2 text-xs font-semibold ${tab===v?'border-primary text-primary':'border-transparent text-muted-foreground hover:text-foreground'}`}>{v==='pending'?'Pendientes':'Cumplidos'} ({v==='pending'?pending.length:completed.length})</button>)}</div>
  <div className="flex items-center gap-1 text-[11px] text-muted-foreground">{filterDay?new Date(day+'T12:00').toLocaleDateString('es-AR'):'Todas las fechas'}{filterDay&&<Button size="sm" variant="ghost" className="h-7" onClick={()=>setFilterDay(false)}>Ver todas</Button>}</div></div>
- {loading?<p className="p-3 text-xs text-muted-foreground">Cargando…</p>:items.length?<div className="max-h-[44vh] min-h-0 overflow-auto" tabIndex={0} aria-label={tab==='pending'?'Listado de pendientes':'Listado de cumplidos'}>
- <div className="sticky top-0 z-10 hidden grid-cols-[48px_minmax(95px,1.1fr)_minmax(110px,1fr)_minmax(110px,1fr)_86px_50px_minmax(85px,.7fr)_32px] gap-2 border-b border-border bg-muted px-2 py-1.5 text-[11px] font-semibold text-foreground lg:grid"><span/><span>Actividad</span><span>Cliente</span><span>Teléfono</span><span>Fecha</span><span>Hora</span><span>Estado</span><span/></div>
+ {loading?<p className="p-3 text-xs text-muted-foreground">Cargando…</p>:items.length?<div className="max-h-[48vh] min-h-0 overflow-auto" tabIndex={0} aria-label={tab==='pending'?'Listado de pendientes':'Listado de cumplidos'}>
+ <div className="sticky top-0 z-10 hidden grid-cols-[40px_minmax(100px,1fr)_minmax(125px,1.2fr)_minmax(105px,.9fr)_82px_44px_76px_26px] gap-1.5 border-b border-border bg-primary/10 px-2 py-1 text-[11px] font-semibold text-foreground lg:grid"><span/><span>Actividad</span><span>Cliente</span><span>Teléfono</span><span>Fecha</span><span>Hora</span><span>Estado</span><span aria-label="Acción"/></div>
  {items.map(t=><TaskRow key={t.id} task={t} overdue={!t.completed&&Date.parse(t.starts_at)<now} onEdit={()=>{setEditing(t);setContact(null);setOpen(true)}} onComplete={()=>void update(t.id,{completed:!t.completed})}/>)}
  </div>:<p className="px-3 py-3 text-xs text-muted-foreground">{filterDay?'Sin actividades de este estado para el día.':tab==='pending'?'No tenés actividades pendientes.':'Todavía no hay actividades cumplidas.'}</p>}
  </section>
- <section aria-label="Calendario mensual" className="mx-auto w-full max-w-3xl rounded-lg border border-border bg-card px-2 py-1.5">
+ <section aria-label="Calendario mensual" className="mx-auto w-full max-w-2xl rounded-lg border border-border bg-card px-2 py-1.5">
  <div className="mb-1 flex items-center justify-between"><Button variant="outline" size="icon-sm" aria-label="Mes anterior" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}><ChevronLeft/></Button><h3 className="flex items-center gap-1 text-xs font-bold capitalize sm:text-sm"><CalendarDays className="size-4 text-primary"/>{month.toLocaleDateString('es-AR',{month:'long',year:'numeric'})}</h3><div className="flex items-center gap-1"><Button size="sm" variant="ghost" className="h-7" onClick={()=>{setMonth(new Date());setDay(dayKey(new Date()));setFilterDay(false)}}>Hoy</Button><Button variant="outline" size="icon-sm" aria-label="Mes siguiente" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}><ChevronRight/></Button></div></div>
  <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-foreground">{['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(d=><span key={d}>{d}</span>)}</div>
- <div className="mt-1 grid grid-cols-7 gap-1">{monthDays(month).map(date=>{const key=dayKey(date);const count=counts.get(key);return <Day key={key} date={date} inMonth={date.getMonth()===month.getMonth()} today={key===dayKey(new Date(now))} selected={filterDay&&day===key} count={count?.[tab]??0} onPick={()=>{setDay(key);setFilterDay(true)}}/>})}</div>
+ <div className="mt-1 grid grid-cols-7 gap-1">{visibleMonthDays(month).map(date=>{const key=dayKey(date);const count=counts.get(key);return <Day key={key} date={date} inMonth={date.getMonth()===month.getMonth()} today={key===dayKey(new Date(now))} selected={filterDay&&day===key} count={count?.[tab]??0} onPick={()=>{setDay(key);setFilterDay(true)}}/>})}</div>
  <p className="mt-1 text-center text-[10px] text-muted-foreground">Número en violeta: {tab==='pending'?'pendientes':'cumplidos'} del día · Elegí una fecha para filtrar · Arrastrá pendientes para reprogramar</p>
  </section>
  </div>
@@ -56,17 +56,28 @@ function TaskRow({task,overdue,onEdit,onComplete}:{task:AgendaTask;overdue:boole
  const phoneLine=lines.find(s=>/^\+?[\d ()-]{10,22}$/.test(s)&&s.replace(/\D/g,'').length>=10&&s.replace(/\D/g,'').length<=15);
  const phone=task.client_phone||phoneLine||'—';
  const client=task.client_name||(phoneLine&&lines.indexOf(phoneLine)===1?lines[0]:'')||'—';
- const details=task.notes||'';
+ // The editor historically stores name, phone and notes in one field.
+ // Remove only duplicate identity lines; keep actual notes and original database data.
+ const normalizeText=(v:string)=>v.trim().replace(/\s+/g,' ').toLocaleLowerCase('es-AR');
+ const phoneDigits=phone.replace(/\D/g,'');
+ const details=lines.filter(line=>{
+  if(client!=='—'&&normalizeText(line)===normalizeText(client))return false;
+  if(phoneDigits&&/^\+?[\d ()-]{10,22}$/.test(line)&&line.replace(/\D/g,'')===phoneDigits)return false;
+  return true;
+ }).join('\n');
  const kind=TASK_KINDS[task.kind]??'Actividad';
- return <article ref={setNodeRef} style={{transform:transform?'translate('+transform.x+'px,'+transform.y+'px)':undefined,zIndex:isDragging?40:undefined,position:'relative'}} className={'border-b border-border last:border-0 px-2 py-1 text-xs '+(overdue?'bg-amber-50/80 dark:bg-amber-950/25':'bg-card')}>
- <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 lg:grid-cols-[48px_minmax(95px,1.1fr)_minmax(110px,1fr)_minmax(110px,1fr)_86px_50px_minmax(85px,.7fr)_32px]">
- <div className="flex items-center gap-1"><button type="button" {...attributes} {...listeners} disabled={task.completed} className="flex size-5 shrink-0 touch-none items-center justify-center text-muted-foreground disabled:opacity-30" aria-label="Mover actividad"><GripVertical className="size-4"/></button><input aria-label={task.completed?'Marcar pendiente':'Marcar cumplida'} type="checkbox" className="size-4 shrink-0 accent-primary" checked={task.completed} onChange={onComplete}/></div>
- <div className="min-w-0 break-words"><span className="font-semibold text-primary">{kind}</span>{task.title&&task.title!==kind&&<span className="block text-[11px] text-foreground">{task.title}</span>}</div>
+ return <article ref={setNodeRef} style={{transform:transform?'translate('+transform.x+'px,'+transform.y+'px)':undefined,zIndex:isDragging?40:undefined,position:'relative'}} className={'border-b border-border last:border-0 px-2 py-0.5 text-xs '+(overdue?'bg-amber-50/80 dark:bg-amber-950/25':'bg-card')}>
+ <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 lg:grid-cols-[40px_minmax(100px,1fr)_minmax(125px,1.2fr)_minmax(105px,.9fr)_82px_44px_76px_26px]">
+ <div className="flex items-center gap-1"><button type="button" {...attributes} {...listeners} disabled={task.completed} className="flex size-5 shrink-0 touch-none items-center justify-center text-muted-foreground disabled:opacity-30" aria-label="Mover actividad"><GripVertical className="size-4"/></button><input aria-label={task.completed?'Marcar pendiente':'Marcar cumplida'} type="checkbox" className="size-3.5 shrink-0 accent-primary" checked={task.completed} onChange={onComplete}/></div>
+ <div className="min-w-0 break-words"><span className="font-semibold text-primary">{kind}</span>{task.title&&normalizeText(task.title)!==normalizeText(kind)&&<span className="block text-[11px] text-foreground">{task.title}</span>}</div>
  <div className="col-start-2 min-w-0 break-words font-medium lg:col-start-auto">{client}</div>
  <div className="col-start-2 min-w-0 break-all tabular-nums text-foreground lg:col-start-auto">{phone}</div>
  <div className="col-start-2 tabular-nums lg:col-start-auto">{dateFormat.format(when)}<span className="ml-2 lg:hidden">{timeFormat.format(when)}</span></div><div className="hidden tabular-nums lg:block">{timeFormat.format(when)}</div>
  <div className="col-start-3 row-start-1 lg:col-start-auto lg:row-start-auto"><span className={'inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold '+(task.completed?'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300':overdue?'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300':'bg-primary/10 text-primary')}>{task.completed?'Cumplida':overdue?'Atrasada':'Pendiente'}</span></div>
- <Button variant="ghost" size="icon-sm" className="col-start-3 row-start-2 size-7 lg:col-start-auto lg:row-start-auto" aria-label="Editar actividad" onClick={onEdit}><Pencil className="size-3.5"/></Button>
- {details&&<p className="col-start-2 col-end-4 whitespace-pre-wrap break-words text-[11px] leading-tight text-muted-foreground [overflow-wrap:anywhere] lg:col-end-9">{details}</p>}
+ <Button variant="ghost" size="icon-sm" className="col-start-3 row-start-2 size-6 lg:col-start-auto lg:row-start-auto" aria-label="Editar actividad" onClick={onEdit}><Pencil className="size-3.5"/></Button>
+ {details&&<p className="col-start-2 col-end-4 whitespace-pre-wrap break-words text-[10px] leading-tight text-muted-foreground [overflow-wrap:anywhere] lg:col-end-9">{details}</p>}
  </div></article>
 }
+
+// Hide a sixth week only when every day is outside the displayed month.
+function visibleMonthDays(month:Date){const days=monthDays(month);return days.slice(35).every(d=>d.getMonth()!==month.getMonth())?days.slice(0,35):days;}
