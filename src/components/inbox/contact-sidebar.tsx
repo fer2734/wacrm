@@ -12,16 +12,16 @@ function ContactDetails({contact,conversationId}:{contact:Contact;conversationId
  async function add(){if(!user||!accountId||!note.trim()||saving)return;setSaving(true);const {error}=await createClient().from('contact_notes').insert({user_id:user.id,account_id:accountId,contact_id:contact.id,note_text:note.trim()});setSaving(false);if(error)toast.error('No se pudo guardar la nota');else{setNote('');void load();window.dispatchEvent(new Event('wacrm:contact-notes-changed'));toast.success('Nota guardada')}}
  const phone=(contact.phone??'').replace(/\D/g,'');
  const localPhone=(contact.phone??'').replace(/^\+?549(?=\d{10}$)/,'');
- return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-3 text-[.8rem]">
- <h3 className="mb-2 font-semibold">Seguimiento del cliente</h3>
- <section className="mb-3 rounded-lg border border-border p-2">
-  <h4 className="mb-1 font-semibold">Nueva nota</h4><Textarea value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-24 text-xs" placeholder="Agregar nota para el seguimiento"/><Button variant="outline" size="sm" className="mt-2 w-full text-xs" disabled={saving||!note.trim()} onClick={()=>void add()}>Guardar nota</Button>
+ return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-2 text-xs">
+ <h3 className="mb-1.5 shrink-0 font-semibold">Seguimiento del cliente</h3>
+ <section className="mb-1.5 shrink-0 rounded-lg border border-border p-1.5">
+  <h4 className="mb-1 font-semibold">Nueva nota</h4><Textarea value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-12 resize-y text-xs" placeholder="Agregar nota para el seguimiento"/><Button variant="outline" size="sm" className="mt-1 h-7 w-full text-xs" disabled={saving||!note.trim()} onClick={()=>void add()}>Guardar nota</Button>
 
  </section>
- {conversationId&&<div className="mb-3 overflow-hidden rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id}/></div>}
-  <div className="space-y-2"><h4 className="font-semibold">Notas guardadas ({notes.length})</h4>{notes.length===0?<p className="text-muted-foreground">Sin notas anteriores.</p>:notes.map(n=><article key={n.id} className="rounded-lg border border-border p-2"><NoteContent value={n.note_text}/><time className="mt-1 block text-[.68rem] text-muted-foreground">{new Date(n.created_at).toLocaleString('es-AR')}</time></article>)}</div>
+ {conversationId&&<div className="mb-1.5 min-w-0 shrink-0 rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id}/></div>}
+  <div className="shrink-0 space-y-1"><h4 className="font-semibold">Notas guardadas ({notes.length})</h4>{notes.length===0?<p className="text-muted-foreground">Sin notas anteriores.</p>:notes.map(n=><article key={n.id} className="rounded-lg border border-border p-2"><NoteContent value={n.note_text}/><time className="mt-1 block text-[.68rem] text-muted-foreground">{new Date(n.created_at).toLocaleString('es-AR')}</time></article>)}</div>
 
- <details className="mt-3 rounded-lg border border-border p-2">
+ <details className="mt-1.5 shrink-0 rounded-lg border border-border p-1.5">
  <summary className="cursor-pointer text-xs font-semibold">Datos del contacto y agenda</summary>
  <div className="mt-2">
   <label className="grid gap-1 text-xs">Nombre para mí<div className="flex min-w-0 gap-1"><Input value={name??aliases[contact.id]??''} placeholder={contact.name??'Nombre personalizado'} onChange={e=>setName(e.target.value)} className="min-h-9 text-xs" maxLength={180}/><Button variant="outline" size="icon-sm" aria-label="Guardar nombre para mí" onClick={()=>void save(contact.id,name??aliases[contact.id]??'').then(ok=>ok?toast.success('Nombre personal guardado'):toast.error('No se pudo guardar'))}><Save className="size-3"/></Button></div></label>
@@ -50,7 +50,7 @@ function StageHistory({contactId}:{contactId:string}){
   const sync=()=>void load();sync();window.addEventListener('wacrm:sales-stage-changed',sync);window.addEventListener('focus',sync);document.addEventListener('visibilitychange',sync);const timer=window.setInterval(sync,10000);
   return()=>{alive=false;window.clearInterval(timer);window.removeEventListener('wacrm:sales-stage-changed',sync);window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync)};
  },[accountId,user?.id,contactId]);
- return <section className="mt-3 shrink-0 border-t border-border pt-2" aria-label="Historial de estados y derivaciones">
+ return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Historial de estados y derivaciones">
  <h4 className="mb-1 text-xs font-semibold">Historial de estados y derivaciones</h4>
  {failed&&<p className="text-[10px] text-muted-foreground">No se pudo actualizar el historial.</p>}
  {!rows&&!failed&&<p className="text-[10px] text-muted-foreground">Cargando…</p>}
