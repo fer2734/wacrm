@@ -9,4 +9,5 @@ RUN node --check server.mjs && node --check commercial-runner.mjs && node --test
 USER node
 ENV NODE_ENV=production PORT=3001 DATA_DIR=/data
 EXPOSE 3001
+HEALTHCHECK --interval=30s --timeout=8s --start-period=120s --retries=3 CMD node -e "fetch('http://127.0.0.1:3001/health',{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node","server.mjs"]
