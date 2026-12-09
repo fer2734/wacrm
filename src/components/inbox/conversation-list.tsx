@@ -1,4 +1,5 @@
 "use client";
+import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 import { useAuth } from "@/hooks/use-auth";
@@ -163,13 +164,18 @@ export function ConversationList({
   );
 
   useEffect(() => {
-    if (!accountId) return;
+    if (!accountId || !user?.id) return;
     const supabase = createClient();
     const conversationIds = conversationIdsKey ? conversationIdsKey.split(",") : [];
     let cancelled = false;
     let request = 0;
+    let pending = false;
+    let rerun = false;
+    let debounce: ReturnType<typeof setTimeout> | undefined;
 
     const refreshSalesStages = async () => {
+      if (pending) { rerun = true; return; }
+      pending = true;
       const version = ++request;
       try {
         const [deals, stages] = await Promise.all([
@@ -180,8 +186,7 @@ export function ConversationList({
               .eq("account_id",accountId).in("conversation_id",ids)
               .order("created_at").order("id").range(from,to)
           ),
-          fetchAllPages<SalesStageLabel>((from,to)=>supabase.from("pipeline_stages")
-            .select("id,name,color").order("position").order("id").range(from,to))
+          loadStageCatalog(accountId,user.id)
         ]);
         if (cancelled || version !== request) return;
         const stagesById = new Map(stages.map(item=>[item.id,item]));
@@ -191,36 +196,46 @@ export function ConversationList({
           const stage = stagesById.get(deal.stage_id);
           if (stage) next[deal.conversation_id] = {...stage,reviewedAt:deal.stage_reviewed_at};
         }
-        setSalesStages(next);
-        setStageOptions(stages);
+        setSalesStages(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+        setStageOptions(previous => JSON.stringify(previous) === JSON.stringify(stages) ? previous : stages);
         setStageReady(true);
         setStageError(false);
       } catch (error) {
         if (cancelled || version !== request) return;
         console.error("Failed to load conversation sales stages",error);
         setStageError(true);
+      } finally {
+        pending = false;
+        if (rerun && !cancelled) { rerun = false; refresh(); }
       }
     };
 
-    const refresh = () => { setNow(Date.now()); void refreshSalesStages(); };
+    const refresh = () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, 120);
+    };
     refresh();
     // The active conversation stage dispatches this event after a save.
     window.addEventListener("wacrm:sales-stage-changed", refresh);
+    document.addEventListener("visibilitychange", refresh);
     const channel = supabase
       .channel(`inbox-sales-stages-${conversationIdsKey.slice(0, 20)}`)
       .on("postgres_changes", {
-        event: "*", schema: "public", table: "deals",
+        event: "*", schema: "public", table: "deals", filter: "account_id=eq."+accountId,
       }, refresh)
       .subscribe();
     // Also reconcile when the browser misses a realtime event.
     const timer = window.setInterval(refresh, 30_000);
     return () => {
       cancelled = true;
+      if (debounce) clearTimeout(debounce);
       window.clearInterval(timer);
       window.removeEventListener("wacrm:sales-stage-changed", refresh);
+      document.removeEventListener("visibilitychange", refresh);
       void supabase.removeChannel(channel);
     };
-  }, [conversationIdsKey,accountId,resyncToken]);
+  }, [conversationIdsKey,accountId,user?.id]);
 
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
