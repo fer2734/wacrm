@@ -32,5 +32,30 @@ function ContactDetails({contact,conversationId}:{contact:Contact;conversationId
 
  </div>
  </details>
+ <StageHistory contactId={contact.id}/>
  <TaskEditor open={open} onOpenChange={setOpen} task={editing} contact={contact}/></aside>;
+}
+
+type StageHistoryRow={id:string;previous_stage:string|null;new_stage:string;changed_at:string};
+const historyDate=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Salta',day:'2-digit',month:'2-digit',year:'numeric'});
+const historyTime=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Salta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function StageHistory({contactId}:{contactId:string}){
+ const {accountId,user}=useAuth();const [rows,setRows]=useState<StageHistoryRow[]|null>(null),[failed,setFailed]=useState(false);
+ useEffect(()=>{
+  if(!accountId||!user?.id)return;let alive=true,seq=0;const db=createClient();
+  const load=async()=>{if(document.visibilityState!=='visible')return;const ticket=++seq;try{
+   const {data,error}=await db.from('contact_stage_history').select('id,previous_stage,new_stage,changed_at').eq('account_id',accountId).eq('contact_id',contactId).order('changed_at',{ascending:false}).order('id',{ascending:false}).limit(50);
+   if(!alive||ticket!==seq)return;if(error){setFailed(true);return;}setRows(data??[]);setFailed(false);
+  }catch{if(alive&&ticket===seq)setFailed(true)}};
+  const sync=()=>void load();sync();window.addEventListener('wacrm:sales-stage-changed',sync);window.addEventListener('focus',sync);document.addEventListener('visibilitychange',sync);const timer=window.setInterval(sync,10000);
+  return()=>{alive=false;window.clearInterval(timer);window.removeEventListener('wacrm:sales-stage-changed',sync);window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync)};
+ },[accountId,user?.id,contactId]);
+ return <section className="mt-3 shrink-0 border-t border-border pt-2" aria-label="Historial de estados">
+ <h4 className="mb-1 text-xs font-semibold">Historial de estados</h4>
+ {failed&&<p className="text-[10px] text-muted-foreground">No se pudo actualizar el historial.</p>}
+ {!rows&&!failed&&<p className="text-[10px] text-muted-foreground">Cargando…</p>}
+ {rows?.length===0&&<p className="text-[10px] text-muted-foreground">Todavía no hay cambios registrados.</p>}
+ {!!rows?.length&&<div className="max-h-44 space-y-0.5 overflow-y-auto pr-1">{rows.map(row=>{const at=new Date(row.changed_at);return <div key={row.id} className="border-b border-border/60 py-1 last:border-0"><time dateTime={row.changed_at} className="block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(at)} · {historyTime.format(at)}</time><p className="break-words text-[11px] leading-tight"><span className="text-muted-foreground">{row.previous_stage||'Sin estado'} → </span><span className="font-medium">{row.new_stage}</span></p></div>})}</div>}
+ {rows?.length===50&&<p className="mt-1 text-[10px] text-muted-foreground">Últimos 50 cambios.</p>}
+ </section>;
 }
