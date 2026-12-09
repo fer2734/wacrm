@@ -138,11 +138,11 @@ async function sync(s,backfill=false){
    if(!backfill&&(chat.unreadCount>0||s.recover||fresh.some(m=>human(m)&&!m.fromMe))){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
   if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();}
- }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
+ }catch{ s.syncError=true;s.recover=true;console.error('[private-wa] sync failed',s.inbox); }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 const bot=createPrivateBot({callback,write,idOf});
 async function queueRecovery(s,chat,m){
- if(s.closed||s.status!=='connected'||!human(m)||m.fromMe||Date.now()-Number(m.timestamp)*1000>86400000)return;
+ if(s.closed||s.status!=='connected'||!human(m)||m.fromMe||Date.now()-Number(m.timestamp)*1000>7*86400000)return;
  const job=s.events.then(()=>bot.handle(s,chat,m,{recovery:true}));s.events=job.catch(()=>{});await job;
 }
 function queueEvent(s,m){
