@@ -19,6 +19,7 @@ import { useTranslations } from "next-intl";
 const TYPE_ICON: Record<Notification["type"], typeof Bell> = {
   conversation_assigned: UserPlus,
   private_lead: Bell,
+  agenda_reminder: Bell,
 };
 
 export default function NotificationsPage() {
@@ -126,6 +127,7 @@ export default function NotificationsPage() {
     (n: Notification) => {
       if (!n.read_at) markRead(n.id);
       if (n.type === "private_lead") { router.push("/private-whatsapp"); return; }
+      if (n.type === "agenda_reminder") { router.push("/agenda"); return; }
       if (n.conversation_id) {
         router.push(`/inbox?c=${n.conversation_id}`);
       }
