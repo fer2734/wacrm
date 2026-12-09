@@ -29,6 +29,11 @@ export async function POST(req:Request){
   return error||!bound?reply({error:"Number already linked or different number"},409):reply({ok:true});
  }
  if(inbox.linked_number!==v.linkedNumber)return reply({error:"Wrong number"},403);
+ if(v.action==="health"){
+  if(!["connected","reconnecting","requires_link","paused"].includes(v.state))return reply({error:"Invalid health state"},400);
+  const {error}=await db.rpc("private_wa_heartbeat",{p_inbox:v.inboxId,p_state:v.state,p_sync:date(v.lastSyncAt),p_bot:date(v.lastBotTickAt),p_diagnostic:str(v.diagnostic,80)||null});
+  return error?reply({error:"Health write failed"},500):reply({ok:true});
+ }
  if(v.action==="cursors"){
   const {data,error}=await db.from("private_wa_chats").select("chat_id,sync_cursor,sync_cursor_at").match(scope).order("chat_id").range(Math.max(0,Number(v.offset)||0),Math.max(0,Number(v.offset)||0)+499);
   return error?reply({error:"Database unavailable"},500):reply({rows:data});
