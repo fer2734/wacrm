@@ -56,7 +56,7 @@ export function createPrivateBot({callback,write,idOf}){
   }
   // Any real first inbound is eligible, independent of message text or media.
   if(m.fromMe||chat.archived||cur.archived||cur.previous||!cur.flow)return;
-  if(Date.now()-Number(m.timestamp)*1000>(recovery?86400000:120000))return;
+  if(Date.now()-Number(m.timestamp)*1000>(recovery?7*86400000:120000))return;
   try{
    const contact=await chat.getContact();
    if(!contact||contact.isMe||contact.isGroup)return;
