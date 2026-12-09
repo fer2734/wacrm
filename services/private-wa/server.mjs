@@ -8,6 +8,10 @@ import WA from 'whatsapp-web.js';
 import {createMediaCache} from './media-cache.mjs';
 import {createPrivateBot} from './commercial-runner.mjs';
 const {Client,LocalAuth,MessageMedia}=WA;
+// Keep the profile on unexpected library logout; explicit user logout remains supported.
+class PersistentLocalAuth extends LocalAuth {
+ async logout(){if(this.explicitLogout)await super.logout();}
+}
 const dir=process.env.DATA_DIR||'/data', secret=process.env.GATEWAY_TOKEN||'', callbackSecret=process.env.LEAD_CALLBACK_SECRET||'';
 const callbackURL=new URL('/api/private-wa/sync',process.env.LEAD_CALLBACK_URL);
 if(secret.length<32||callbackSecret.length<32)throw Error('Missing private gateway secrets');
@@ -179,11 +183,12 @@ async function connect(s){
  try{await clearOrphanedLock(s);}catch(e){console.warn('[private-wa] orphan lock check',s.inbox,failureKind(e));}
  s.connecting=false;
  if(s.closed||s.client)return;
- const client=new Client({authStrategy:new LocalAuth({dataPath:authFolder(s)}),puppeteer:{protocolTimeout:45000,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,timeout:60000,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
+ const authStrategy=new PersistentLocalAuth({dataPath:authFolder(s)});
+ const client=new Client({authStrategy,puppeteer:{protocolTimeout:45000,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||'/usr/bin/chromium',headless:true,timeout:60000,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']},...(s.pairPhone?{pairWithPhoneNumber:{phoneNumber:s.pairPhone,showNotification:true,intervalMs:180000}}:{})});
  s.client=client;
  const alive=()=>!s.closed&&s.client===client;
  client.on('authenticated',()=>{if(alive()){s.status=s.expectedPhone?'reconnecting':'starting';s.qr=null;s.code=null;s.startedAt=Date.now();}});
- client.on('qr',async qr=>{if(s.closed||s.client!==client||s.pairPhone||s.status==='connected'||s.status==='binding'||typeof qr!=='string'||!qr)return;const seq=(s.qrSeq||0)+1;s.qrSeq=seq;try{const image=await QRCode.toDataURL(qr,{width:320,margin:4});if(s.closed||s.client!==client||s.pairPhone||s.qrSeq!==seq||s.status==='connected'||s.status==='binding')return;s.status='pairing';s.qr=image;s.error=null;s.requiresLink=true;}catch{if(!s.closed&&s.client===client)s.error='No se pudo generar el QR. Intentá nuevamente o usá el código de vinculación.';}});
+ client.on('qr',async qr=>{if(s.closed||s.client!==client||s.pairPhone||s.status==='connected'||s.status==='binding'||typeof qr!=='string'||!qr)return;const seq=(s.qrSeq||0)+1;s.qrSeq=seq;try{const image=await QRCode.toDataURL(qr,{width:320,margin:4});if(s.closed||s.client!==client||s.pairPhone||s.qrSeq!==seq||s.status==='connected'||s.status==='binding')return;s.status='pairing';s.qr=image;s.error=null;s.requiresLink=true;if(s.expectedPhone)s.failureKind='pairing_required';recordHealth(s);}catch{if(!s.closed&&s.client===client)s.error='No se pudo generar el QR. Intentá nuevamente o usá el código de vinculación.';}});
  client.on('code',code=>{if(s.closed||s.client!==client||!s.pairPhone)return;s.status='pairing';s.code=code;s.qr=null;s.requiresLink=true;});
  client.on('ready',async()=>{
   if(s.closed||s.client!==client)return;
@@ -196,8 +201,8 @@ async function connect(s){
   try{await bindReady(s,client);}catch(e){console.error('[private-wa] binding retry scheduled',String(e?.message||'error'));}
  });
  client.on('message_create',m=>queueEvent(s,m));
- client.on('disconnected',reason=>{if(s.client!==client||s.closed)return;void reconnect(s,reason==='LOGOUT');});
- client.on('auth_failure',()=>{if(s.client===client&&!s.closed)void reconnect(s,false);});
+ client.on('disconnected',reason=>{if(s.client!==client||s.closed)return;s.failureKind=reason==='LOGOUT'?'wa_logout':'wa_disconnected';void reconnect(s,reason==='LOGOUT'&&(!s.expectedPhone||s.logoutProbe===true));if(reason==='LOGOUT')s.logoutProbe=true;});
+ client.on('auth_failure',()=>{if(s.client===client&&!s.closed){s.failureKind='auth_failure';void reconnect(s,false);}});
  s.initializing=client.initialize().then(async()=>{if(s.closed||s.client!==client){try{await client.destroy();}catch{}}}).catch(e=>{if(s.client===client&&!s.closed){s.failureKind=failureKind(e);console.warn('[private-wa] initialize failed',s.inbox,s.failureKind);void reconnect(s,false);}});
 }
 async function bindReady(s,client){
@@ -209,7 +214,7 @@ async function bindReady(s,client){
   s.expectedPhone=s.phone;s.pairPhone=null;
   await saveSession(s);
   if(s.closed||s.client!==client)return;
-  s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.failureKind=null;s.requiresLink=false;s.lastConnectedAt=new Date().toISOString();s.lastHealthAt=s.lastConnectedAt;s.healthFailures=0;
+  s.logoutProbe=false;s.status='connected';s.qr=null;s.code=null;s.error=null;s.failures=0;s.failureKind=null;s.requiresLink=false;s.lastConnectedAt=new Date().toISOString();s.lastHealthAt=s.lastConnectedAt;s.healthFailures=0;
   console.info('[private-wa] connected',s.inbox);recordHealth(s);
   void sync(s);
  }catch(e){
@@ -227,7 +232,7 @@ async function reconnect(s,loggedOut){
 async function stop(s,logout=false){
  if(!s)return;
  s.closed=true;clearTimeout(s.timer);const client=s.client;s.client=null;s.qr=null;s.code=null;
- if(client){if(logout&&s.status==='connected'){try{await bounded(()=>client.logout(),15000,'logout');}catch{await destroyClient(client);}}else await destroyClient(client);}
+ if(client){if(logout&&s.status==='connected'){try{client.authStrategy.explicitLogout=true;await bounded(()=>client.logout(),15000,'logout');}catch{await destroyClient(client);}}else await destroyClient(client);}
 }
 async function start(account,user,inbox,pairPhone,expectedPhone,restore=null){
  const k=key(account,user,inbox);
@@ -379,5 +384,5 @@ process.once('SIGTERM',()=>void shutdown());process.once('SIGINT',()=>void shutd
 setInterval(()=>{for(const s of sessions.values()){
  if(s.closed||s.status!=='connected'||s.botTickPending)continue;
  s.botTickPending=true;
- s.events=s.events.then(async()=>{await bot.tick(s);s.lastBotTickAt=new Date().toISOString();}).catch(()=>{}).finally(()=>{s.botTickPending=false;});
+ s.events=s.events.then(async()=>{await bot.tick(s);s.lastBotTickAt=new Date().toISOString();}).catch(()=>{console.error('[private-wa-bot] tick failed',s.inbox);}).finally(()=>{s.botTickPending=false;});
 }},15000).unref();
