@@ -201,7 +201,7 @@ export interface Conversation {
 // Notifications (migration 027)
 // ============================================================
 
-export type NotificationType = 'conversation_assigned' | 'private_lead';
+export type NotificationType = 'conversation_assigned' | 'private_lead' | 'agenda_reminder';
 
 export interface Notification {
   id: string;
