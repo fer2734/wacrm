@@ -133,7 +133,7 @@ async function sync(s,backfill=false){
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
    if(!backfill&&(chat.unreadCount>0||s.recover||fresh.some(m=>human(m)&&!m.fromMe))){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
-  if(s.status==='connected')s.recover=false;
+  if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();}
  }catch{ s.syncError=true; }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 const bot=createPrivateBot({callback,write,idOf});
@@ -280,7 +280,7 @@ http.createServer(async(req,res)=>{
   return response(res,200,state(s));
  }
  if(action==='logout'){
-  if(s){await stop(s,true);sessions.delete(k);}
+  if(s){const snapshot={...s,phone:s.expectedPhone||s.phone,closed:false};await stop(s,true);sessions.delete(k);if(snapshot.phone)try{await callback(snapshot,{action:'health',state:'paused',lastSyncAt:s.lastSyncAt||null,lastBotTickAt:s.lastBotTickAt||null});}catch{console.warn('[private-wa] pause telemetry failed',inbox);}}
   // Never delete the inbox, messages, notes or other sessions. Remove only this session's restore marker.
   await fs.rm(path.join(folder(account,user,inbox),'session.json'),{force:true});
   return response(res,200,{status:'disconnected'});
@@ -354,6 +354,16 @@ async function checkHealth(s){
   if(s.healthFailures>=2){s.failureKind='health_check';void reconnect(s,false);}
  }finally{clearTimeout(timer);s.healthPending=false;}
 }
+async function sendHealth(s){
+ if(s.closed||s.telemetryPending||!s.expectedPhone)return;
+ s.telemetryPending=true;
+ try{
+  const state=s.requiresLink?'requires_link':s.status==='connected'&&!s.healthFailures&&Date.now()-Date.parse(s.lastHealthAt||0)<45000?'connected':'reconnecting';
+  await callback({...s,phone:s.expectedPhone},{action:'health',state,lastSyncAt:s.lastSyncAt||null,lastBotTickAt:s.lastBotTickAt||null,diagnostic:s.failureKind||null});
+ }catch(e){console.warn('[private-wa] health telemetry unavailable',s.inbox);}
+ finally{s.telemetryPending=false;}
+}
+setInterval(()=>{for(const s of sessions.values())void sendHealth(s);},30000).unref();
 setInterval(()=>{for(const s of sessions.values())void sync(s);},60000).unref();
 setInterval(()=>{supervisorAt=Date.now();for(const s of sessions.values()){
  if(s.closed)continue;
@@ -369,5 +379,5 @@ process.once('SIGTERM',()=>void shutdown());process.once('SIGINT',()=>void shutd
 setInterval(()=>{for(const s of sessions.values()){
  if(s.closed||s.status!=='connected'||s.botTickPending)continue;
  s.botTickPending=true;
- s.events=s.events.then(()=>bot.tick(s)).catch(()=>{}).finally(()=>{s.botTickPending=false;});
+ s.events=s.events.then(async()=>{await bot.tick(s);s.lastBotTickAt=new Date().toISOString();}).catch(()=>{}).finally(()=>{s.botTickPending=false;});
 }},15000).unref();
