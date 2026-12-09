@@ -174,6 +174,8 @@ export interface Conversation {
   contact_id: string;
   status: ConversationStatus;
   assigned_agent_id?: string;
+  assigned_at?: string | null;
+  inbox_activity_at?: string | null;
   last_message_text?: string;
   last_message_at?: string;
   unread_count: number;

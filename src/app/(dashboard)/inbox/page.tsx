@@ -641,6 +641,8 @@ function InboxPageInner() {
       }
       setConversations(prev=>prev.map(c=>c.id===conversationId?{...c,assigned_agent_id:assignedAgentId??undefined}:c));
       if(activeConversation?.id===conversationId)setActiveConversation(prev=>prev?{...prev,assigned_agent_id:assignedAgentId??undefined}:prev);
+      setResyncToken(n=>n+1);
+      window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
     },
     [activeConversation,isAgent,user?.id,clearThread]
   );
