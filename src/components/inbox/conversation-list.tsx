@@ -114,10 +114,10 @@ export function ConversationList({
     }catch{toast.error("No se pudieron consultar tus bandejas privadas");}finally{setPrivateLoading(false);}
   }
 
+  const assignmentsKey=useMemo(()=>conversations.map(c=>c.id+":"+(c.assigned_at??"")).sort().join(","),[conversations]);
   useEffect(() => {
     if (!user?.id || !accountId) return;
     let cancelled = false;
-    setArchivesLoaded(false);
     void createClient().from("conversation_archives").select("conversation_id")
       .eq("user_id", user.id).eq("account_id",accountId).then(({data,error}) => {
         if(cancelled) return;
@@ -126,7 +126,7 @@ export function ConversationList({
         setArchivesLoaded(true);
       });
     return () => { cancelled = true; };
-  }, [user?.id, accountId]);
+  }, [user?.id, accountId, assignmentsKey]);
 
   const changeArchived = useCallback(async (conv: Conversation, archive: boolean) => {
     if (!user?.id || !accountId || archiveBusy) return;
@@ -271,7 +271,7 @@ export function ConversationList({
         const data=await fetchAllPages<Parameters<typeof normalizeConversations>[0][number]>((from,to)=>{
           let query=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId);
           if(accountRole==="agent") query=query.eq("assigned_agent_id",user.id);
-          return query.order("last_message_at",{ascending:false}).order("id").range(from,to);
+          return query.order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id").range(from,to);
         });
         if(cancelled)return;
         onConversationsLoadedRef.current(normalizeConversations(data));
@@ -363,7 +363,7 @@ export function ConversationList({
       });
     }
 
-    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (showArchives || !reviewOnly || reviewIds.has(conv.id)));
+    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (showArchives || !reviewOnly || reviewIds.has(conv.id))).sort((a,b)=>activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
   }, [conversations, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
@@ -677,8 +677,10 @@ function ConversationItem({
     onSelect(conversation);
   }, [onSelect, conversation]);
 
-  const lastMessageDate=chatListDate(conversation.last_message_at);
-  const fullDate=fullChatDate(conversation.last_message_at);
+  const assignedLatest=!!conversation.assigned_at&&stampMillis(conversation.assigned_at)>stampMillis(conversation.last_message_at);
+  const activityDate=assignedLatest?conversation.assigned_at:(conversation.last_message_at||conversation.created_at);
+  const lastMessageDate=chatListDate(activityDate);
+  const fullDate=(assignedLatest?"Derivación: ":"Último mensaje: ")+fullChatDate(activityDate);
 
   return (
     <div role="button" tabIndex={0}
@@ -716,7 +718,7 @@ function ConversationItem({
             {displayName}
           </span>
           {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
-          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{lastMessageDate}</span>
+          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{assignedLatest&&<span className="mr-1 font-semibold text-primary">Derivado</span>}{lastMessageDate}</span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">
@@ -744,3 +746,6 @@ function ConversationItem({
     </div>
   );
 }
+
+function stampMillis(value?:string|null){const n=value?Date.parse(value):0;return Number.isFinite(n)?n:0;}
+function activityMillis(c:Conversation){return Math.max(stampMillis(c.assigned_at),stampMillis(c.last_message_at),stampMillis(c.created_at));}
