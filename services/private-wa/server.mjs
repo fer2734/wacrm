@@ -117,14 +117,13 @@ async function sync(s,backfill=false){
  if(s.syncing){if(backfill)s.backfillRequested=true;return;}
  s.syncing=true;s.syncError=false;if(backfill)s.historyLimited=false;
  try{
-  await callback(s,{action:'connected'});
   const known=await cursors(s);
   const chats=(await s.client.getChats()).filter(c=>validChat(idOf(c.id))&&!c.isLocked);
   // First import is bounded. Subsequent imports walk back only to the saved checkpoint.
   for(const chat of chats){
    if(s.closed||s.status!=='connected')break;
    const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
-   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){if(chat.unreadCount>0||s.recover)await write(s,chat,[],null,true);if((chat.unreadCount>0||s.recover)&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
+   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){if(s.recover)await write(s,chat,[],null,true);if((chat.unreadCount>0||s.recover)&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
    let limit=backfill?2500:old?.sync_cursor?30:250,messages=await chat.fetchMessages({limit});
    while(!backfill&&old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
     limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
@@ -369,7 +368,8 @@ async function sendHealth(s){
  finally{s.telemetryPending=false;}
 }
 setInterval(()=>{for(const s of sessions.values())void sendHealth(s);},30000).unref();
-setInterval(()=>{for(const s of sessions.values())void sync(s);},60000).unref();
+// Live message_create events remain immediate; periodic reconciliation is a safety net.
+setInterval(()=>{for(const s of sessions.values())if(s.recover||s.syncError||Date.now()-Date.parse(s.lastSyncAt||0)>=300000)void sync(s);},60000).unref();
 setInterval(()=>{supervisorAt=Date.now();for(const s of sessions.values()){
  if(s.closed)continue;
  if(s.reconnecting&&Date.now()-(s.reconnectAt||Date.now())>45000){console.error('[private-wa] stuck reconnect; restarting worker',s.inbox);process.exit(1);}
