@@ -5,6 +5,7 @@ import { Inter } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import { ThemeProvider } from "@/hooks/use-theme";
+import { PwaInstall } from "@/components/pwa-install";
 import { ThemedToaster } from "@/components/themed-toaster";
 import {
   DEFAULT_MODE,
@@ -29,6 +30,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 const metadata: Metadata = {
+  manifest: "/valle-crm.webmanifest",
+  appleWebApp: { capable: true, title: "Valle CRM", statusBarStyle: "default" },
+  icons: { icon: "/valle-crm-192.png", apple: "/valle-crm-192.png" },
   title: {
     default: "Valle Automotores",
     template: "%s — Valle Automotores",
@@ -123,6 +127,7 @@ export default async function RootLayout({
           <ThemeProvider>
             {children}
             <ThemedToaster />
+            <PwaInstall />
           </ThemeProvider>
         </NextIntlClientProvider>
       </body>

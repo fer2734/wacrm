@@ -33,6 +33,8 @@ ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
     NEXT_TELEMETRY_DISABLED=1 \
     NODE_OPTIONS="--max-old-space-size=2048"
 
+# Render PWA icons at installable sizes using Next's existing sharp dependency.
+RUN node -e 'const s=require("sharp");const f="public/valle-crm.svg";Promise.all([192,512].map(n=>s(f).resize(n,n).png().toFile("public/valle-crm-"+n+".png")).concat(s(f).resize(360,360).extend({top:76,bottom:76,left:76,right:76,background:"#0B1F44"}).flatten({background:"#0B1F44"}).png().toFile("public/valle-crm-maskable.png"))).catch(e=>{console.error(e);process.exit(1)})'
 RUN npm run build
 
 # ---------------------------------------------------------------
