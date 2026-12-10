@@ -66,22 +66,24 @@ with eligible as (
  where e.role in ('owner','admin') and f.event_type='error' and f.created_at>=greatest(e.enabled_at,now()-interval '10 minutes')
  union all
  select e.id,'followup:'||to_char(now() at time zone 'America/Argentina/Salta','YYYY-MM-DD'),'followup_due','Seguimiento pendiente',
- 'Tenés '||counts.n||' conversaciones sin revisar hace 48 horas o más.','/inbox'
+ 'Tenés '||counts.n||' conversaciones sin estado o pendientes de revisión.','/mi-panel'
  from eligible e cross join lateral (
  select (
  (select count(distinct cv.id) from public.conversations cv
- join public.deals d on d.conversation_id=cv.id and d.account_id=cv.account_id
- join public.pipeline_stages s on s.id=d.stage_id
+ join public.contacts c on c.id=cv.contact_id and c.account_id=cv.account_id
+ left join lateral (select d.stage_id,d.stage_reviewed_at from public.deals d where d.conversation_id=cv.id and d.account_id=cv.account_id order by d.created_at,d.id limit 1) d on true
+ left join public.pipeline_stages s on s.id=coalesce(d.stage_id,c.sales_stage_id)
  where cv.account_id=e.account_id and cv.assigned_agent_id=e.user_id
- and d.stage_reviewed_at<=now()-interval '48 hours'
- and lower(trim(s.name)) not in ('no interesado','venta cerrada','venta concretada','ganado','ganada','won')
+ and (lower(trim(coalesce(s.name,'Sin estado'))) in ('sin estado','sin etapa','') or
+ (d.stage_reviewed_at<=now()-interval '48 hours' and lower(trim(s.name)) not in ('no interesado','venta cerrada','venta concretada','ganado','ganada','won')))
  and not exists(select 1 from public.conversation_archives ar where ar.account_id=e.account_id and ar.user_id=e.user_id and ar.conversation_id=cv.id))
  +
  (select count(*) from public.private_wa_chats p
  join public.private_wa_inboxes i on i.account_id=p.account_id and i.user_id=p.user_id and i.linked_number=p.linked_number
  where p.account_id=e.account_id and p.user_id=e.user_id and not p.archived
- and p.stage_reviewed_at<=now()-interval '48 hours' and nullif(trim(p.stage),'') is not null
- and lower(trim(p.stage)) not in ('no interesado','venta cerrada','venta concretada','ganado','ganada','won'))
+ and (p.stage_confirmed or p.bot_state->>'status' is not null)
+ and (not p.stage_confirmed or lower(trim(coalesce(p.stage,'Sin estado'))) in ('sin estado','sin etapa','') or
+ (p.stage_reviewed_at<=now()-interval '48 hours' and lower(trim(p.stage)) not in ('no interesado','venta cerrada','venta concretada','ganado','ganada','won'))))
  ) n
  ) counts where counts.n>0
  and (now() at time zone 'America/Argentina/Salta')::time >= time '09:05' and (now() at time zone 'America/Argentina/Salta')::time < time '09:20'
