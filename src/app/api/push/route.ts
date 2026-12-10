@@ -16,14 +16,14 @@ async function identity(){
 }
 function crossSite(req:Request){const s=req.headers.get("sec-fetch-site");return s!==null&&!["same-origin","none"].includes(s)}
 export async function GET(){
- if(process.env.VALLE_PUSH_ENABLED!=="true")return result({error:"Servicio de avisos no habilitado"},503);
+ if(process.env.VALLE_PUSH_ENABLED==="false")return result({error:"Servicio de avisos no habilitado"},503);
  if(!await identity())return result({error:"No autorizado"},401);
  const {data,error}=await supabaseAdmin().functions.invoke("valle-push",{body:{action:"public-key"}});
  if(error||typeof data?.publicKey!=="string")return result({error:"Servicio de avisos no configurado"},503);
  return result({publicKey:data.publicKey});
 }
 export async function POST(req:Request){
- if(process.env.VALLE_PUSH_ENABLED!=="true")return result({error:"Servicio de avisos no habilitado"},503);
+ if(process.env.VALLE_PUSH_ENABLED==="false")return result({error:"Servicio de avisos no habilitado"},503);
  if(crossSite(req))return result({error:"Origen inválido"},403);
  const who=await identity();if(!who)return result({error:"No autorizado"},401);
  const data=await req.json().catch(()=>null);
