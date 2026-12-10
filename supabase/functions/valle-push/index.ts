@@ -1,5 +1,5 @@
 import webpush from "npm:web-push@3.6.7";
-import {createClient} from "npm:@supabase/supabase-js@2.49.4";
+import {createClient} from "npm:@supabase/supabase-js@2.118.0";
 const key=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db=createClient(Deno.env.get("SUPABASE_URL")!,key,{auth:{persistSession:false,autoRefreshToken:false}});
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -27,7 +27,7 @@ Deno.serve(async req=>{
   if(error)throw new Error("Push candidates unavailable");
   if(!events?.length)return json({processed:0});
   const k=await keys();let sent=0;
-  for(const ev of events){
+  for(const ev of events.slice(0,10)){
    if(!allowed.has(ev.event_type))continue;
    const {data:device}=await db.from("valle_push_devices").select("id,endpoint,p256dh,auth_key,user_id,account_id").eq("id",ev.device_id).maybeSingle();
    if(!device||!validEndpoint(device.endpoint))continue;
