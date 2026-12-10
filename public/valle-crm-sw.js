@@ -16,7 +16,7 @@ self.addEventListener('push', event => {
   const title = typeof payload.title === 'string' ? payload.title.slice(0,100) : 'Valle CRM';
   const body = typeof payload.body === 'string' ? payload.body.slice(0,250) : 'Tenés una nueva notificación.';
   const url = destination(payload.url);
-  event.waitUntil(self.registration.showNotification(title,{body,icon:'/valle-crm-192.png',data:{url},tag:typeof payload.tag === 'string' ? payload.tag.slice(0,120) : undefined}));
+  event.waitUntil(self.registration.showNotification(title,{body,icon:'/valle-crm-192.png',data:{url},renotify:false,tag:typeof payload.tag === 'string' ? payload.tag.slice(0,120) : undefined}));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
