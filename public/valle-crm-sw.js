@@ -5,7 +5,7 @@ const allowed = new Set(['conversation_assigned','client_transferred','followup_
 function destination(raw) {
   try {
     const target = new URL(typeof raw === 'string' ? raw : '/inbox', self.location.origin);
-    if (target.origin === self.location.origin && ['/inbox','/agenda','/notifications','/private-whatsapp'].includes(target.pathname)) return target.pathname + target.search;
+    if (target.origin === self.location.origin && ['/inbox','/agenda','/notifications','/private-whatsapp','/chat-interno'].includes(target.pathname)) return target.pathname + target.search;
   } catch {}
   return '/notifications';
 }
