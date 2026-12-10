@@ -93,3 +93,10 @@ limit 40;
 $$;
 revoke all on function public.valle_push_candidates() from public,anon,authenticated;
 grant execute on function public.valle_push_candidates() to service_role;
+
+-- Required read-only backend grants for the SECURITY INVOKER event selector.
+grant select (id,account_id,user_id,type,actor_user_id,body,title,conversation_id,contact_id,agenda_task_id,agenda_starts_at,agenda_phase,created_at,read_at) on public.notifications to service_role;
+grant select (id,user_id,account_id,completed,starts_at) on public.advisor_tasks to service_role;
+grant select (id,account_id,recipient_id,sender_id,created_at) on public.internal_chat_messages to service_role;
+grant select (id,name) on public.pipeline_stages to service_role;
+grant select (account_id,user_id,conversation_id) on public.conversation_archives to service_role;
