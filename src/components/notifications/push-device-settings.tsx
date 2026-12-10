@@ -13,7 +13,7 @@ export async function removeDevicePush(){
  if(!("serviceWorker" in navigator))return;
  const reg=await navigator.serviceWorker.getRegistration("/");
  const sub=await reg?.pushManager?.getSubscription();if(!sub)return;
- try{await fetch("/api/push",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint}),keepalive:true});}finally{await sub.unsubscribe();}
+ try{await fetch("/api/push",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint}),keepalive:true,signal:AbortSignal.timeout(3000)});}finally{await sub.unsubscribe();}
 }
 export function PushDeviceSettings(){
  const {user,accountId}=useAuth();
@@ -31,7 +31,7 @@ export function PushDeviceSettings(){
   }).catch(()=>{});
   return()=>{alive=false};
  },[user?.id,accountId]);
- if(!available)return <p className="text-xs text-muted-foreground">En iPhone, instalá Valle CRM en la pantalla de inicio para recibir avisos.</p>;
+ if(!available)return <p className="text-xs text-muted-foreground">Si tu navegador no admite avisos push, abrí Valle CRM en un navegador compatible. En iPhone, instalalo en la pantalla de inicio.</p>;
  async function toggle(){
   if(busy)return;setBusy(true);
   try{
