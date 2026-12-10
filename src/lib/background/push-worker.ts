@@ -2,7 +2,7 @@ import {supabaseAdmin} from "@/lib/flows/admin-client";
 type PushState={started:boolean;busy:boolean};
 const host=globalThis as typeof globalThis&{vallePushWorker?:PushState};
 export function startPushWorker(){
- if(host.vallePushWorker?.started||process.env.VALLE_PUSH_ENABLED!=="true")return;
+ if(host.vallePushWorker?.started||process.env.VALLE_PUSH_ENABLED==="false")return;
  const state={started:true,busy:false};host.vallePushWorker=state;
  const tick=async()=>{
   if(state.busy)return;state.busy=true;
