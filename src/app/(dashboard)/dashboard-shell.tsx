@@ -11,7 +11,6 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { AccountAccessAlert } from "@/components/layout/account-access-alert";
 import { PresenceHeartbeat } from "@/components/presence/presence-heartbeat";
-import { BrowserNotificationsListener } from "@/components/notifications/browser-notifications-listener";
 
 // Auth-gated dashboard shell. Extracted from the layout so the layout
 // itself can stay a server component and export metadata (noindex) —
@@ -55,9 +54,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
       <LoadSavedAppearance />
       <AgendaAlarmListener />
       <PresenceHeartbeat />
-      {/* Desktop alerts for new customer messages (opt-in via Settings →
-          Your profile). Headless — renders nothing. */}
-      <BrowserNotificationsListener />
+      {/* Regular WhatsApp messages stay in the inbox; no OS popups. */}
       <Sidebar open={sidebarOpen} onClose={closeSidebar} desktopOpen={desktopSidebarOpen} />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} desktopSidebarOpen={desktopSidebarOpen} onToggleDesktopSidebar={toggleDesktopSidebar} />

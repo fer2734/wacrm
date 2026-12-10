@@ -381,6 +381,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchProfile]);
 
   const signOut = useCallback(async () => {
+    try {
+      const registration = await navigator.serviceWorker?.getRegistration("/");
+      const sub = await registration?.pushManager?.getSubscription();
+      if (sub) {
+        try {
+          await fetch("/api/push",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint}),signal:AbortSignal.timeout(3000)});
+        } finally { await sub.unsubscribe(); }
+      }
+    } catch { /* logout must remain available */ }
     const supabase = createClient();
     await supabase.auth.signOut();
     setUser(null);
