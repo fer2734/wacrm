@@ -21,7 +21,7 @@ export async function processAssignmentEmails() {
       const {data:profile,error:pe}=await db.from('profiles').select('email,full_name,account_role').eq('user_id',job.user_id).eq('account_id',job.account_id).maybeSingle();
       const {data:conv,error:ce}=await db.from('conversations').select('assigned_agent_id,contact_id').eq('id',job.conversation_id).eq('account_id',job.account_id).maybeSingle();
       if(pe||ce){await finish({status:'pending',next_attempt_at:new Date(Date.now()+60000).toISOString(),last_error:'Lookup failed'});continue;}
-      if(!profile?.email || profile.account_role!=='agent' || conv?.assigned_agent_id!==job.user_id){await finish({status:'skipped',last_error:'No current eligible recipient'});continue;}
+      if(!profile?.email || profile.account_role!=='agent' || !conv || conv.assigned_agent_id!==job.user_id){await finish({status:'skipped',last_error:'No current eligible recipient'});continue;}
       // Use the verified login address rather than user-editable profile data.
       const {data:auth,error:ae}=await db.auth.admin.getUserById(job.user_id);
       if(ae){await finish({status:'pending',next_attempt_at:new Date(Date.now()+60000).toISOString(),last_error:'Auth lookup failed'});continue;}
