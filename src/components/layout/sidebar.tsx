@@ -93,6 +93,7 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
+  { href: "/mi-panel", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/agenda", labelKey: "agenda", icon: CalendarDays },
   { href: "/dashboard", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/inbox", labelKey: "inbox", icon: MessageSquare },
@@ -218,7 +219,7 @@ export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarPr
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
             {navItems.filter((item) => accountRole !== "agent" ||
-              ["/chat-interno", "/inbox", "/seguimiento", "/private-whatsapp", "/contacts", "/notifications", "/pipelines", "/agenda"].includes(item.href)).map((item) => {
+              ["/mi-panel", "/chat-interno", "/inbox", "/seguimiento", "/private-whatsapp", "/contacts", "/notifications", "/pipelines", "/agenda"].includes(item.href)).map((item) => {
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));
@@ -246,7 +247,7 @@ export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarPr
                     )}
                   >
                     <item.icon className="h-4 w-4" />
-                    <span className="flex-1">{item.href === "/pipelines" && accountRole === "agent" ? t("myPipeline") : (item.href === "/chat-interno" ? "Chat interno" : item.href === "/private-whatsapp" ? "Mi WhatsApp privado" : item.href === "/seguimiento" ? "Seguimiento comercial" : t(item.labelKey as string))}</span>
+                    <span className="flex-1">{item.href === "/pipelines" && accountRole === "agent" ? t("myPipeline") : (item.href === "/mi-panel" ? "Mi panel" : item.href === "/chat-interno" ? "Chat interno" : item.href === "/private-whatsapp" ? "Mi WhatsApp privado" : item.href === "/seguimiento" ? "Seguimiento comercial" : t(item.labelKey as string))}</span>
                     {item.beta && (
                       <span
                         aria-label={t("beta")}
