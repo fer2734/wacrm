@@ -268,7 +268,7 @@ http.createServer(async(req,res)=>{
  }
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
  try{
- const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|new-chat|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
+ const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|new-chat|media|archive|read|sync|avatars)$/i),account=req.headers['x-account-id'];
  if(!m||!uuid.test(m[1])||!uuid.test(m[2])||!uuid.test(account||''))return response(res,404,{error:'Not found'});
  const [,user,inbox,action]=m,k=key(account,user,inbox);let s=sessions.get(k);
  if(action==='status'&&req.method==='GET')return response(res,200,state(s));
@@ -294,6 +294,32 @@ http.createServer(async(req,res)=>{
   if(cached){res.writeHead(200,{'content-type':cached.mime,'cache-control':'no-store','content-length':cached.bytes.length});return res.end(cached.bytes);}
  }
  if(!s||s.status!=='connected'||!s.client||body.linkedNumber!==s.phone)return response(res,409,{error:'WhatsApp no conectado o número distinto'});
+ if(action==='avatars'){
+  // Low-priority, session-scoped memory cache. No DB writes or background scans.
+  const ids=body.chatIds;
+  if(!Array.isArray(ids)||ids.length<1||ids.length>3||ids.some(id=>!validChat(id)||id.endsWith('@g.us')))return response(res,400,{error:'Chats inválidos'});
+  if(s.syncing||s.avatarBusy||Date.now()-(s.avatarLastAt||0)<2500)return response(res,429,{error:'Fotos en espera'});
+  s.avatarBusy=true;s.avatarLastAt=Date.now();
+  const cache=s.avatarCache||(s.avatarCache=new Map()),photos={};
+  try{
+   for(const id of new Set(ids)){
+    if(s.closed||s.status!=='connected'||s.syncing)break;
+    const hit=cache.get(id);
+    if(hit&&hit.until>Date.now()){photos[id]=hit.url;continue;}
+    try{
+     const chat=await bounded(()=>s.client.getChatById(id),2000,'avatar chat');
+     if(!chat||chat.isLocked||chat.isGroup){photos[id]=null;continue;}
+     const raw=await bounded(()=>s.client.getProfilePicUrl(id),2500,'avatar');
+     let url=null;
+     if(typeof raw==='string'&&raw.length<4096){const u=new URL(raw);if(u.protocol==='https:'&&/(^|\\.)(whatsapp\\.net|fbcdn\\.net|whatsapp\\.com)$/i.test(u.hostname))url=u.href;}
+     cache.delete(id);cache.set(id,{url,until:Date.now()+(url?6*3600000:30*60000)});
+     while(cache.size>400)cache.delete(cache.keys().next().value);
+     photos[id]=url;
+    }catch{break;}
+   }
+   return response(res,200,{photos});
+  }finally{s.avatarBusy=false;s.avatarLastAt=Date.now();}
+ }
  if(action==='sync'){void sync(s,body.backfill===true);return response(res,200,state(s));}
  if(action==='new-chat'){
    const phone=String(body.phone||''),text=typeof body.text==='string'?body.text.trim():'';
