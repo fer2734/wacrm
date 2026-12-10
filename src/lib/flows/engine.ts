@@ -1174,7 +1174,7 @@ async function handleReplyForActiveRun(
     const vehicle = salesVehicleChoice(raw);
     const vehicleNode = [...nodes.values()].find(n => n.node_type === "send_buttons" && n.config.save_var_key === "tipo_vehiculo");
     const vehicleTarget = vehicle && vehicleNode ? matchReplyId(vehicleNode, vehicle) : null;
-    if (vehicle && vehicleNode && vehicleTarget && nodes.has(vehicleTarget) && currentNode.node_key !== vehicleNode.node_key) {
+    if (vehicle && vehicleNode && vehicleTarget && nodes.has(vehicleTarget) && currentNode.node_key !== vehicleNode.node_key && (message.kind === "interactive_reply" || /^(?:mejor|prefiero|quiero|busco|en realidad|me interesa)\b/i.test(raw.trim()))) {
       const oldVehicle = salesVehicleChoice(String(run.vars.tipo_vehiculo ?? ""));
       if (oldVehicle !== vehicle) {
         const vars = { ...run.vars, tipo_vehiculo: vehicle.toUpperCase() };
@@ -1221,7 +1221,7 @@ async function handleReplyForActiveRun(
     const checked = isSales ? validateSalesAnswer(cfg.var_key, message.text) : null;
     const captured = checked?.kind === "accept" ? checked.value : message.text.trim();
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
-      const newVars = { ...run.vars, [cfg.var_key]: captured };
+      const newVars = { ...run.vars, [cfg.var_key]: cfg.var_key === "capital" && run.vars.capital && String(run.vars.capital) !== captured ? `${run.vars.capital}; ${captured}` : captured };
       const unknownVehicleDetail = isSales && /^(?:no lo se|no se|todavia no se|no tengo decidido|cualquiera|indistinto|a definir|no importa)$/i.test(captured.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().replace(/[.!?]+$/g,""));
       // Keep financial qualification even if the customer has not chosen a vehicle.
       const skipDetails = unknownVehicleDetail && ["auto_marca","camioneta_marca","auto_modelo","camioneta_modelo"].includes(currentNode.node_key) && nodes.has("capital");
@@ -1245,6 +1245,12 @@ async function handleReplyForActiveRun(
     const options = currentNode.node_type === "send_buttons" ? cfg.buttons ?? [] : (cfg.sections ?? []).flatMap(section => section.rows ?? []);
     const option = options.find(o => normalize(o.title) === normalize(message.text) || normalize(o.reply_id) === normalize(message.text));
     if (option) matched = option.next_node_key;
+    else if (currentNode.node_key === "capital") {
+      const answer = normalize(message.text);
+      const negative = /^(?:no|nada|ninguno|ninguna|no tengo(?: nada| capital| dinero)?)$/.test(answer);
+      const positive = /\b(?:tengo|cuento con|dinero|efectivo|moto|auto|camioneta|vehiculo|usado|entrega|entrego|permuta|millones|mil)\b/.test(answer) || /\d/.test(answer);
+      if (negative || positive) matched = matchReplyId(currentNode, negative ? "no" : "si");
+    }
   }
 
   if (matched) {
@@ -1256,7 +1262,16 @@ async function handleReplyForActiveRun(
       typeof picked === "string" && picked.trim() !== ""
       ? { vars: { ...run.vars, [captureKey]: picked.trim().slice(0, 120) } }
       : undefined;
-    if (isSales && capture && captureKey === "tiene_capital" && String(capture.vars.tiene_capital).trim().toLowerCase() === "no") delete (capture.vars as Record<string,unknown>).capital;
+    if (isSales && capture && captureKey === "tiene_capital") {
+      const cv = capture.vars as Record<string,unknown>;
+      const noTarget = matchReplyId(currentNode, "no");
+      const yesTarget = matchReplyId(currentNode, "si");
+      if (matched === noTarget) { cv.tiene_capital = "NO"; delete cv.capital; }
+      else if (matched === yesTarget) {
+        cv.tiene_capital = "SÍ";
+        if (message.kind === "text" && !/^(?:s[ií]|yes)[.!?]?$/i.test(message.text.trim())) cv.capital = message.text.trim();
+      }
+    }
     if (!(await claimReplyTransition(db, run, matched, capture))) {
       return lostReplyRace(db, run, currentNode.node_key);
     }
