@@ -11,7 +11,7 @@ const flow={entry_node_id:'start',nodes:[
 test('uses graph but never executes handoff or cross-number goodbye',()=>{
  let s=newRun(flow,'Quiero información','m1',0);assert.match(promptFor(s),/1\. AUTO/);
  s=replyToRun(s,'1','m2',100).state;assert.equal(s.vars.tipo_vehiculo,'AUTO');
- const r=replyToRun(s,'500','m3',200);assert.equal(r.state.vars.cuota,'500000');
+ const r=replyToRun(s,'500','m3',200);assert.equal(r.state.vars.cuota,'500');
  assert.equal(r.state.status,'completed');assert.match(r.text,/mismo WhatsApp/);assert.doesNotMatch(r.text,/Otro número/);
  assert.equal(replyToRun(r.state,'hola','m4'),null);
 });
@@ -28,7 +28,7 @@ test('personal greeting does not activate and invalid replies do not advance',()
  assert.equal(isCommercialOpening('Hola, ¿cómo estás?'),false);
  assert.equal(isCommercialOpening('¡Hola! Quiero más información'),true);
  const s=newRun(flow,'Auto','m1',0);
- assert.equal(replyToRun(s,'barco','m2',1).state.node,'vehicle');
+ const invalid=replyToRun(s,'barco','m2',1);assert.equal(invalid.state.node,'vehicle');assert.equal(invalid.text,'');assert.equal(invalid.state.lastPromptAt,0);
  assert.equal(replyToRun(s,'auto','m1',1),null);
  assert.equal(supportedFlow({...flow,nodes:[...flow.nodes,{node_key:'x',node_type:'http_request',config:{}}]}),false);
 });
@@ -40,4 +40,12 @@ test('short greetings and generic enquiries qualify as openings',()=>{
  for(const input of ['Hola, ¿cómo estás?','Te equivocaste de número','Soy tu primo','Feliz cumpleaños','Gracias','', '👋']){
   assert.equal(isCommercialOpening(input),false,input);
  }
+});
+
+test('invalid options do not repeat and only one reminder is sent',()=>{
+ const s=newRun(flow,'Busco un auto y tengo 500 mil','m1',0);
+ assert.equal(s.node,'vehicle');assert.equal(s.vars.cuota,undefined);
+ const invalid=replyToRun(s,'Quiero un auto','m2',100);assert.equal(invalid.text,'');
+ const reminder=idleAction(invalid.state,300000);assert.equal(reminder.text,promptFor(s));
+ const again=replyToRun(reminder.state,'barco','m3',400000);assert.equal(again.text,'');assert.equal(idleAction(again.state,500000),null);assert.equal(idleAction(again.state,600000).state.status,'timeout');
 });

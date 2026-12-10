@@ -47,8 +47,8 @@ export function createPrivateBot({callback,write,idOf}){
    }
    if(mid===st.lastInboundId||(st.seenInboundIds||[]).includes(mid))return;
    if(m.type!=='chat'||!m.body?.trim()){
-    const next={...st,lastInboundId:mid,seenInboundIds:[...(st.seenInboundIds||[]),mid].slice(-60),lastPromptAt:Date.now(),reminded:false};
-    await send(s,chat,cur.revision,next,'Para ayudarte mejor, respondé por escrito.\n\n'+promptFor(next));return;
+    const next={...st,lastInboundId:mid,seenInboundIds:[...(st.seenInboundIds||[]),mid].slice(-60)};
+    await save(s,id,cur.revision,next);return;
    }
    const r=replyToRun(st,m.body,mid);
    if(r){r.state.seenInboundIds=[...(st.seenInboundIds||[]),mid].slice(-60);await send(s,chat,cur.revision,r.state,r.text);}

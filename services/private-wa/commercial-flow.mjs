@@ -46,48 +46,24 @@ export function newRun(flow,initial,id,now=Date.now()) {
  if(!supportedFlow(flow))return null;
  return enter({status:'active',flow,vars:{initial_message:String(initial).slice(0,1000)},node:null,lastInboundId:id,lastPromptAt:now,reminded:false,botMessageIds:[]},flow.entry_node_id);
 }
-const unknown=s=>/^(?:no lo se|no se|todavia no se|no tengo decidido|cualquiera|indistinto|a definir|otra|otro|no importa)$/.test(s);
-function aside(s){
- if(/^(?:hola|buen dia|buenos dias|buenas tardes|buenas noches|buenas|quiero (?:mas )?informacion)(?: sobre esto)?$/.test(s))return 'Continuemos con estos datos para orientarte mejor.';
- if(/^(?:de donde son|donde estan|donde quedan|donde se encuentran|ubicacion|direccion)/.test(s))return 'Estamos en General Roca, Río Negro. Atendemos toda la región.';
- if(/^(?:como (?:es|funciona|seria)|cuanto (?:sale|cuesta|tarda)|que (?:precio|requisitos|documentacion)|cuales son|tienen (?:local|stock)|se puede|puedo (?:financiar|entregar|retirar)|donde |cuando )/.test(s))return 'Tu asesor puede brindarte ese detalle. Para orientarte mejor, continuemos con estos datos.';
- return '';
-}
-function validate(key,raw) {
- const v=raw.trim(),s=normalize(v);
- if(!s)return null;
- if(unknown(s))return v;
- if(key==='capital'&&/\b(?:usado|vehiculo|entrego|entregaria|permuta|tengo un|tengo una)\b/.test(s))return v;
- if(key==='capital'||key==='cuota'){
-  const m=/^\$?\s*(\d{1,3})\s*$/.exec(v);
-  if(m&&Number(m[1])>0)return String(Number(m[1])*1000);
-  if(!/\d/.test(v)&&!/\b(?:millon|millones|mil|medio|cero|nada|sin capital|sin entrega)\b/.test(s))return null;
- }
- if(key==='anios'&&!/\d/.test(v)&&!/\b(?:nuevo|usado|reciente|antiguo|modelo|kilometro|km)\b/.test(s))return null;
- if(key==='cilindrada'&&!/\d/.test(v))return null;
- if((key==='nombre'||key==='localidad')&&(!/\p{L}/u.test(v)||v.length>100))return null;
- return v;
-}
 export function replyToRun(state,raw,id,now=Date.now()){
  if(state.status!=='active'||id===state.lastInboundId)return null;
- let s={...state,vars:{...state.vars},lastInboundId:id,lastPromptAt:now,reminded:false};
+ let s={...state,vars:{...state.vars},lastInboundId:id};
  const n=getNode(s,s.node);if(!n)return {state:{...s,status:'error'},text:''};
  const v=String(raw||'').trim().slice(0,500),norm=normalize(v),menu=options(n);
- const clarification=aside(norm);
- if(clarification)return {state:s,text:clarification+'\n\n'+promptFor(s)};
  if(menu.length){
   const idx=/^\d+$/.test(v)?Number(v)-1:-1;
-  const picked=menu[idx]||menu.find(o=>normalize(o.title)===norm||normalize(o.reply_id)===norm||
-    (s.node==='vehicle'&&new RegExp('^(?:quiero|busco|me interesa|prefiero)(?: una?| el| la)? '+normalize(o.title)+'$').test(norm)));
-  if(!picked)return {state:s,text:'Elegí una de las opciones indicadas.\n\n'+promptFor(s)};
+  const picked=menu[idx]||menu.find(o=>normalize(o.title)===norm||normalize(o.reply_id)===norm);
+  if(!picked)return {state:s,text:''};
   if(n.config.save_var_key)s.vars[n.config.save_var_key]=picked.title;
   s=enter(s,picked.next_node_key);
  }else{
-  const val=validate(n.config.var_key,v);
-  if(val===null)return {state:s,text:'Por favor, indicá el dato solicitado.\n\n'+promptFor(s)};
+  const val=v;
+  if(!val)return {state:s,text:''};
   if(n.config.var_key)s.vars[n.config.var_key]=val;
   s=enter(s,n.config.next_node_key);
  }
+ s={...s,lastPromptAt:now,reminded:false};
  return {state:s,text:s.status==='completed'?'¡Gracias'+(s.vars.nombre?', '+s.vars.nombre:'')+'! Ya registramos tu consulta. Tu asesor de Valle Automotores continuará la atención por este mismo WhatsApp.':s.status==='active'?promptFor(s):''};
 }
 export function idleAction(s,now=Date.now()){

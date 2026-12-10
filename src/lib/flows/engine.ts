@@ -1,5 +1,3 @@
-import { openingVehicle } from "./valle-sales";
-import { salesAside, salesVehicleChoice, validateSalesAnswer } from "./sales-reply-guard";
 /**
  * Flow runner.
  *
@@ -1018,32 +1016,6 @@ async function closeActiveRun(
 // Public entry point — the webhook calls this on every inbound.
 // ============================================================
 
-// A late response may resume only an idle handoff, never a manual/human handoff.
-async function resumeIdleSalesReply(db: AdminClient, input: DispatchInboundInput): Promise<FlowRunRow | null> {
-  const {data,error}=await db.from("flow_runs").select("*").eq("account_id",input.accountId).eq("contact_id",input.contactId).eq("conversation_id",input.conversationId).eq("status","handed_off").eq("end_reason","idle_after_reminder").order("started_at",{ascending:false}).limit(1);
-  if(error||!data?.length)return null;
-  const run=data[0] as FlowRunRow;
-  const nodes=await loadAllNodes(db,run.flow_id);
-  const node=nodes.get(run.current_node_key??"");
-  if(!node)return null;
-  let valid=false;
-  if(input.message.kind==="interactive_reply") valid=!!matchReplyId(node,input.message.reply_id);
-  else if(node.node_type==="collect_input"){
-    const cfg=node.config as unknown as CollectInputNodeConfig;
-    valid=validateSalesAnswer(cfg.var_key,input.message.text).kind==="accept";
-  }else if(node.node_type==="send_buttons"||node.node_type==="send_list"){
-    const cfg=node.config as unknown as SendButtonsNodeConfig & SendListNodeConfig;
-    const options=node.node_type==="send_buttons"?cfg.buttons??[]:(cfg.sections??[]).flatMap(s=>s.rows??[]);
-    const norm=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().toLowerCase();
-    const answer=norm(input.message.text);
-    valid=options.some(o=>norm(o.reply_id)===answer||norm(o.title)===answer);
-  }
-  if(!valid)return null;
-  const {data:resumed,error:resumeError}=await db.rpc("resume_idle_sales_run",{p_run:run.id,p_account:input.accountId,p_conversation:input.conversationId});
-  if(resumeError){console.error("[flows] late reply resume:",resumeError.message);return null;}
-  return (resumed?.[0] as FlowRunRow|undefined)??null;
-}
-
 export async function dispatchInboundToFlows(
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
 ): Promise<DispatchInboundResult> {
@@ -1054,18 +1026,11 @@ export async function dispatchInboundToFlows(
     if (humanError) return { consumed: true, outcome: "run_error" };
     let activeRun:FlowRunRow|null=null;
     if(human?.assigned_agent_id||human?.ai_autoreply_disabled){
-      // Explicitly disabled unassigned chats and human-managed chats stay disabled.
-      if(!human.assigned_agent_id)return {consumed:true,outcome:"handed_off"};
-      // Only a matching, recent idle run is eligible; SQL checks human activity and ownership.
-      activeRun=await loadActiveRunForContact(db,input.accountId,input.contactId);
-      if(activeRun){
-        if(activeRun.end_reason!=="idle_resumed"||activeRun.conversation_id!==input.conversationId)return {consumed:true,outcome:"handed_off"};
-        const {data:allowed,error}=await db.rpc("sales_idle_resume_allowed",{p_run:activeRun.id,p_account:input.accountId,p_conversation:input.conversationId});
-        if(error||!allowed){await endRun(db,activeRun.id,"handed_off","human_took_over");return {consumed:true,outcome:"handed_off"};}
-      }else{
-        activeRun=await resumeIdleSalesReply(db,input);
-        if(!activeRun)return {consumed:true,outcome:"handed_off"};
+      if(human.assigned_agent_id){
+        const old=await loadActiveRunForContact(db,input.accountId,input.contactId);
+        if(old?.end_reason==="idle_resumed"&&old.conversation_id===input.conversationId)await endRun(db,old.id,"handed_off","human_took_over");
       }
+      return {consumed:true,outcome:"handed_off"};
     }else{
       activeRun=await loadActiveRunForContact(db,input.accountId,input.contactId);
     }
@@ -1159,47 +1124,8 @@ async function handleReplyForActiveRun(
     text_length: message.kind === "text" ? message.text.length : null,
   });
 
-  if ((flow.trigger_config as Record<string, unknown>).sales_intake === true &&
-      message.kind === "text" && (!message.text.trim() || /\b(?:asesor|vendedor|humano|no entiendo|hablar con (?:una )?persona|ll[aá]mame|ll[aá]menme)\b/i.test(message.text))) {
-    await executeHandoff(db, run, { node_key: "human_request", config: { round_robin: true, note: "Solicitud de atención humana. Datos capturados: " + JSON.stringify(run.vars) } } as unknown as FlowNodeRow);
-    return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
-  }
   const currentNode = nodes.get(run.current_node_key!)!;
-
-  // Only Valle's commercial intake uses this conservative guard. Other
-  // flows retain their configured matching and fallback behavior.
   const isSales = (flow.trigger_config as Record<string, unknown>).sales_intake === true;
-  if (isSales) {
-    const raw = message.kind === "text" ? message.text : message.reply_id;
-    const vehicle = salesVehicleChoice(raw);
-    const vehicleNode = [...nodes.values()].find(n => n.node_type === "send_buttons" && n.config.save_var_key === "tipo_vehiculo");
-    const vehicleTarget = vehicle && vehicleNode ? matchReplyId(vehicleNode, vehicle) : null;
-    if (vehicle && vehicleNode && vehicleTarget && nodes.has(vehicleTarget) && currentNode.node_key !== vehicleNode.node_key && (message.kind === "interactive_reply" || /^(?:mejor|prefiero|quiero|busco|en realidad|me interesa)\b/i.test(raw.trim()))) {
-      const oldVehicle = salesVehicleChoice(String(run.vars.tipo_vehiculo ?? ""));
-      if (oldVehicle !== vehicle) {
-        const vars = { ...run.vars, tipo_vehiculo: vehicle.toUpperCase() };
-        // A changed category invalidates the old vehicle details, but
-        // financial details and identity are kept until explicitly updated.
-        for (const key of ["marca", "modelo", "anios", "year", "cilindrada", "vehiculo"]) delete (vars as Record<string,unknown>)[key];
-        if (!(await claimReplyTransition(db, run, vehicleTarget, { vars }))) return lostReplyRace(db, run, currentNode.node_key);
-        run.vars = vars;
-        const outcome = await advanceFromNodeKey(db, run, vehicleTarget, nodes);
-        return { consumed: true, flow_run_id: run.id, outcome: outcome.outcome };
-      }
-      // A second tap on the old vehicle menu must not repeat or overwrite the current question.
-      if(message.kind==="interactive_reply")return {consumed:true,flow_run_id:run.id,outcome:"duplicate_inbound_ignored"};
-      return repromptSalesAnswer(db, run, currentNode, nodes);
-    }
-    if (message.kind === "text") {
-      const aside = salesAside(message.text);
-      if (aside) return repromptSalesAnswer(db, run, currentNode, nodes, aside.message);
-      if (currentNode.node_type === "collect_input") {
-        const cfg = currentNode.config as unknown as CollectInputNodeConfig;
-        const check = validateSalesAnswer(cfg.var_key, message.text);
-        if (check.kind === "clarify") return repromptSalesAnswer(db, run, currentNode, nodes, check.message);
-      }
-    }
-  }
 
   // Two ways a reply can advance:
   //   1. Interactive button/list tap on a send_buttons/send_list node.
@@ -1218,14 +1144,10 @@ async function handleReplyForActiveRun(
     currentNode.node_type === "collect_input"
   ) {
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
-    const checked = isSales ? validateSalesAnswer(cfg.var_key, message.text) : null;
-    const captured = checked?.kind === "accept" ? checked.value : message.text.trim();
+    const captured = message.text.trim();
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
-      const newVars = { ...run.vars, [cfg.var_key]: cfg.var_key === "capital" && run.vars.capital && String(run.vars.capital) !== captured ? `${run.vars.capital}; ${captured}` : captured };
-      const unknownVehicleDetail = isSales && /^(?:no lo se|no se|todavia no se|no tengo decidido|cualquiera|indistinto|a definir|no importa)$/i.test(captured.normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().replace(/[.!?]+$/g,""));
-      // Keep financial qualification even if the customer has not chosen a vehicle.
-      const skipDetails = unknownVehicleDetail && ["auto_marca","camioneta_marca","auto_modelo","camioneta_modelo"].includes(currentNode.node_key) && nodes.has("capital");
-      const nextKey = skipDetails ? "capital" : cfg.next_node_key;
+      const newVars = { ...run.vars, [cfg.var_key]: captured };
+      const nextKey = cfg.next_node_key;
       if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
       }
@@ -1245,12 +1167,6 @@ async function handleReplyForActiveRun(
     const options = currentNode.node_type === "send_buttons" ? cfg.buttons ?? [] : (cfg.sections ?? []).flatMap(section => section.rows ?? []);
     const option = options.find(o => normalize(o.title) === normalize(message.text) || normalize(o.reply_id) === normalize(message.text));
     if (option) matched = option.next_node_key;
-    else if (currentNode.node_key === "capital") {
-      const answer = normalize(message.text);
-      const negative = /^(?:no|nada|ninguno|ninguna|no tengo(?: nada| capital| dinero)?)$/.test(answer);
-      const positive = /\b(?:tengo|cuento con|dinero|efectivo|moto|auto|camioneta|vehiculo|usado|entrega|entrego|permuta|millones|mil)\b/.test(answer) || /\d/.test(answer);
-      if (negative || positive) matched = matchReplyId(currentNode, negative ? "no" : "si");
-    }
   }
 
   if (matched) {
@@ -1269,7 +1185,6 @@ async function handleReplyForActiveRun(
       if (matched === noTarget) { cv.tiene_capital = "NO"; delete cv.capital; }
       else if (matched === yesTarget) {
         cv.tiene_capital = "SÍ";
-        if (message.kind === "text" && !/^(?:s[ií]|yes)[.!?]?$/i.test(message.text.trim())) cv.capital = message.text.trim();
       }
     }
     if (!(await claimReplyTransition(db, run, matched, capture))) {
@@ -1283,6 +1198,9 @@ async function handleReplyForActiveRun(
       outcome: outcome.outcome,
     };
   }
+
+  // Commercial prompts are repeated exclusively by the inactivity worker.
+  if (isSales) return { consumed: true, flow_run_id: run.id, outcome: "no_match" };
 
   // No match → fallback. Apply the policy.
   const policy = resolveFallbackPolicy(flow.fallback_policy);
@@ -1374,40 +1292,6 @@ async function handleReplyForActiveRun(
 }
 
 
-/** Clarifications do not consume a fallback attempt or move the survey.
- * The normal node sender persists the fresh prompt for the idle worker.
- */
-async function repromptSalesAnswer(
-  db: AdminClient, run: FlowRunRow, node: FlowNodeRow,
-  _nodes: Map<string, FlowNodeRow>, explanation?: string,
-): Promise<DispatchInboundResult> {
-  if (!(await claimReplyTransition(db, run, node.node_key))) return lostReplyRace(db, run, node.node_key);
-  const seq = run.transition_seq;
-  const common = {accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id!,contactId:run.contact_id!,stopWhenAssigned:true};
-  // Failure to send the optional explanation must not cancel the run.
-  if (explanation) {
-    try { await engineSendText({...common,text:explanation}); }
-    catch (err) { await logEvent(db,run.id,"error",node.node_key,{reason:"sales_explanation_failed"}); }
-  }
-  try {
-    // Re-check the active transition after the optional explanation.
-    const {data:current,error}=await db.from("flow_runs").select("id").eq("id",run.id).eq("status","active").eq("transition_seq",seq).eq("current_node_key",node.node_key).maybeSingle();
-    if (error || !current) return {consumed:true,flow_run_id:run.id,outcome:"fallback_fired"};
-    if (node.node_type==="send_buttons") await sendButtonsAndSuspend(db,run,node);
-    else if (node.node_type==="send_list") await sendListAndSuspend(db,run,node);
-    else if (node.node_type==="collect_input") {
-      const cfg=node.config as unknown as CollectInputNodeConfig;
-      const {whatsapp_message_id}=await engineSendText({...common,text:interpolateVars(cfg.prompt_text,run.vars)});
-      const {data:msg}=await db.from("messages").select("id").eq("message_id",whatsapp_message_id).eq("conversation_id",run.conversation_id!).maybeSingle();
-      if(msg) await db.from("flow_runs").update({last_prompt_message_id:msg.id}).eq("id",run.id).eq("status","active").eq("transition_seq",seq).eq("current_node_key",node.node_key);
-      await logEvent(db,run.id,"message_sent",node.node_key,{node_type:"collect_input",whatsapp_message_id});
-    }
-  } catch (err) {
-    await logEvent(db,run.id,"error",node.node_key,{reason:"sales_clarification_failed",detail:err instanceof Error?err.message:String(err)});
-  }
-  return { consumed:true,flow_run_id:run.id,outcome:"fallback_fired" };
-}
-
 async function claimFallbackTransition(
   db: AdminClient,
   run: FlowRunRow,
@@ -1474,7 +1358,7 @@ async function startNewRun(
       conversation_id: input.conversationId,
       status: "active",
       current_node_key: flow.entry_node_id,
-      ...((flow.trigger_config as Record<string, unknown>).sales_intake === true ? { vars: { ...(input.message.kind === "text" && openingVehicle(input.message.text) ? { vehiculo: openingVehicle(input.message.text) } : {}) } } : {}),
+      ...((flow.trigger_config as Record<string, unknown>).sales_intake === true ? { vars: {} } : {}),
     })
     .select("*")
     .maybeSingle();

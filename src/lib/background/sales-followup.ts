@@ -2,13 +2,7 @@ import {supabaseAdmin} from '@/lib/flows/admin-client';
 import {engineSendText,engineSendInteractiveButtons,engineSendInteractiveList} from '@/lib/flows/meta-send';
 interface IdleRun {current_node_key?:string;id:string;account_id:string;user_id:string;contact_id:string;conversation_id:string;vars:Record<string,unknown>;last_prompt_message_id:string;idle_reminder_claimed_at:string;idle_reminder_sent_at:string|null;transition_seq:number;idle_reminder_seq:number;ended_at:string}
 function reminderText(run:IdleRun,original:string):string{
- const key=run.current_node_key??'';
- if(key==='auto_marca'||key==='camioneta_marca'||key==='moto_marca')return '¿Todavía no decidiste la marca? No hay problema. Podemos ayudarte a elegir según tu presupuesto. Decinos qué marca te interesa o respondé NO LO SÉ.';
- if(key==='auto_modelo'||key==='camioneta_modelo')return 'No hace falta que tengas un modelo definido. Decinos cuál te interesa o respondé NO LO SÉ y seguimos con tu presupuesto.';
- if(key==='auto_anios'||key==='camioneta_anios')return 'Si no tenés un año definido, no hay problema. ¿Buscás un 0 km, un usado de algún año en particular o te da igual? Podés responder NO LO SÉ.';
- if(key==='cuota')return 'Podemos orientarte según lo que puedas pagar, sin compromiso. ¿Qué importe mensual te quedaría cómodo?';
- if(key==='vehicle')return '¿Qué vehículo te interesa financiar? Elegí una opción para continuar.';
- return '¿Seguimos? Con este dato podemos orientarte mejor.\n\n'+original;
+ return run.current_node_key==='cuota'?'¿Qué importe mensual te quedaría cómodo pagar?':original;
 }
 async function processReminders(){
  const db=supabaseAdmin();const {data,error}=await db.rpc('claim_sales_idle_reminders');if(error)throw new Error(error.message);
