@@ -39,7 +39,7 @@ with eligible as (
  select e.id device_id,'notification:'||n.id event_key,
  case when n.type='agenda_reminder' then 'agenda_reminder' when n.actor_user_id is not null then 'client_transferred' else 'conversation_assigned' end event_type,
  case when n.type='agenda_reminder' then 'Recordatorio de agenda' when n.actor_user_id is not null then 'Cliente derivado' else 'Nuevo cliente asignado' end title,
- case when n.type='agenda_reminder' then coalesce(n.body,n.title) else coalesce(nullif(c.name,''),'Cliente')||' · '||coalesce(c.phone,'') end body,
+ case when n.type='agenda_reminder' then n.title||' · '||coalesce(n.body,'') else coalesce(nullif(c.name,''),'Cliente')||' · '||coalesce(c.phone,'') end body,
  case when n.type='agenda_reminder' then '/agenda' else '/inbox?c='||n.conversation_id end url
  from eligible e join public.notifications n on n.account_id=e.account_id and n.user_id=e.user_id
  left join public.conversations cv on cv.id=n.conversation_id and cv.account_id=e.account_id
@@ -47,7 +47,7 @@ with eligible as (
  left join public.advisor_tasks a on a.id=n.agenda_task_id and a.user_id=e.user_id and a.account_id=e.account_id
  where n.created_at>=greatest(e.enabled_at,now()-interval '10 minutes') and n.read_at is null
  and ((n.type='conversation_assigned' and cv.assigned_agent_id=e.user_id) or
- (n.type='agenda_reminder' and a.completed=false and a.starts_at=n.agenda_starts_at and (n.agenda_phase='due' or a.starts_at>now())))
+ (n.type='agenda_reminder' and a.completed=false and a.starts_at=n.agenda_starts_at and n.agenda_phase='due'))
  union all
  select e.id,'internal:'||m.id,'internal_message','Nuevo mensaje interno','Tenés un mensaje del equipo de Valle.','/chat-interno'
  from eligible e join public.internal_chat_messages m on m.account_id=e.account_id and m.recipient_id=e.user_id
@@ -65,7 +65,7 @@ with eligible as (
  join public.flow_run_events f on f.flow_run_id=r.id
  where e.role in ('owner','admin') and f.event_type='error' and f.created_at>=greatest(e.enabled_at,now()-interval '10 minutes')
  union all
- select e.id,'followup:'||floor(extract(epoch from now())/172800)::bigint,'followup_due','Seguimiento pendiente',
+ select e.id,'followup:'||to_char(now() at time zone 'America/Argentina/Salta','YYYY-MM-DD'),'followup_due','Seguimiento pendiente',
  'Tenés '||counts.n||' conversaciones sin revisar hace 48 horas o más.','/inbox'
  from eligible e cross join lateral (
  select (
@@ -84,7 +84,7 @@ with eligible as (
  and lower(trim(p.stage)) not in ('no interesado','venta cerrada','venta concretada','ganado','ganada','won'))
  ) n
  ) counts where counts.n>0
- and not exists(select 1 from public.valle_push_deliveries d where d.device_id=e.id and d.event_type='followup_due' and d.claimed_at>now()-interval '48 hours')
+ and (now() at time zone 'America/Argentina/Salta')::time >= time '09:05' and (now() at time zone 'America/Argentina/Salta')::time < time '09:20'
 )
 select ev.device_id,ev.event_key,ev.event_type,left(ev.title,100),left(ev.body,250),ev.url
 from events ev
@@ -100,3 +100,22 @@ grant select (id,user_id,account_id,completed,starts_at) on public.advisor_tasks
 grant select (id,account_id,recipient_id,sender_id,created_at) on public.internal_chat_messages to service_role;
 grant select (id,name) on public.pipeline_stages to service_role;
 grant select (account_id,user_id,conversation_id) on public.conversation_archives to service_role;
+
+create or replace function public.dispatch_agenda_reminders()
+returns void language sql set search_path='' as $$
+ with eligible as (
+ select t.* from public.advisor_tasks t
+ where not t.completed and t.starts_at>=greatest(timestamptz '2026-12-09 15:33:39+00',now()-interval '24 hours') and t.starts_at<=now()
+ and exists(select 1 from public.profiles pr where pr.user_id=t.user_id and pr.account_id=t.account_id)
+ ), created as (
+ insert into public.notifications(account_id,user_id,type,title,body,agenda_task_id,agenda_starts_at,agenda_phase,browser_fired_at)
+ select account_id,user_id,'agenda_reminder','Actividad agendada: '||left(title,180),
+ to_char(starts_at at time zone 'America/Argentina/Salta','DD/MM/YYYY HH24:MI'),id,starts_at,'due',case when alarm_fired_for=starts_at then now() end
+ from eligible on conflict(agenda_task_id,agenda_starts_at,agenda_phase) do nothing
+ returning id,account_id,user_id,agenda_task_id,agenda_starts_at,agenda_phase
+ )
+ insert into public.agenda_email_outbox(notification_id,task_id,account_id,user_id,starts_at,phase,status)
+ select c.id,c.agenda_task_id,c.account_id,c.user_id,c.agenda_starts_at,c.agenda_phase,case when t.email_alarm_fired_for=t.starts_at then 'skipped' else 'pending' end
+ from created c join public.advisor_tasks t on t.id=c.agenda_task_id on conflict do nothing;
+$$;
+update public.agenda_email_outbox set status='skipped',last_error='Advance reminders disabled' where phase='before' and status='pending';
