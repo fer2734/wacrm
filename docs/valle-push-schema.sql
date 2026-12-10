@@ -49,7 +49,7 @@ with eligible as (
  and ((n.type='conversation_assigned' and cv.assigned_agent_id=e.user_id) or
  (n.type='agenda_reminder' and a.completed=false and a.starts_at=n.agenda_starts_at and (n.agenda_phase='due' or a.starts_at>now())))
  union all
- select e.id,'internal:'||m.id,'internal_message','Nuevo mensaje interno','Tenés un mensaje del equipo de Valle.','/notifications'
+ select e.id,'internal:'||m.id,'internal_message','Nuevo mensaje interno','Tenés un mensaje del equipo de Valle.','/chat-interno'
  from eligible e join public.internal_chat_messages m on m.account_id=e.account_id and m.recipient_id=e.user_id
  where m.sender_id<>e.user_id and m.created_at>=greatest(e.enabled_at,now()-interval '10 minutes')
  union all
