@@ -678,9 +678,10 @@ function ConversationItem({
   }, [onSelect, conversation]);
 
   const assignedLatest=!!conversation.assigned_at&&stampMillis(conversation.assigned_at)>stampMillis(conversation.last_message_at);
+  const privateDerivation=!!conversation.assigned_at&&conversation.private_derivation_at===conversation.assigned_at;
   const activityDate=assignedLatest?conversation.assigned_at:(conversation.last_message_at||conversation.created_at);
   const lastMessageDate=chatListDate(activityDate);
-  const fullDate=(assignedLatest?"Derivación: ":"Último mensaje: ")+fullChatDate(activityDate);
+  const fullDate=(assignedLatest?(privateDerivation?"Derivación privada: ":"Asignación: "):"Último mensaje: ")+fullChatDate(activityDate);
 
   return (
     <div role="button" tabIndex={0}
@@ -718,7 +719,7 @@ function ConversationItem({
             {displayName}
           </span>
           {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
-          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{assignedLatest&&<span className="mr-1 font-semibold text-primary">Derivado</span>}{lastMessageDate}</span>
+          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{privateDerivation&&<span className="mr-1 font-semibold text-primary">Derivado</span>}{lastMessageDate}</span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">
