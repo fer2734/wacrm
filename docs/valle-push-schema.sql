@@ -47,18 +47,18 @@ with eligible as (
  left join public.advisor_tasks a on a.id=n.agenda_task_id and a.user_id=e.user_id and a.account_id=e.account_id
  where n.created_at>=greatest(e.enabled_at,now()-interval '10 minutes') and n.read_at is null
  and ((n.type='conversation_assigned' and cv.assigned_agent_id=e.user_id) or
- (n.type='agenda_reminder' and a.completed=false and a.starts_at=n.agenda_starts_at))
+ (n.type='agenda_reminder' and a.completed=false and a.starts_at=n.agenda_starts_at and (n.agenda_phase='due' or a.starts_at>now())))
  union all
  select e.id,'internal:'||m.id,'internal_message','Nuevo mensaje interno','Tenés un mensaje del equipo de Valle.','/notifications'
  from eligible e join public.internal_chat_messages m on m.account_id=e.account_id and m.recipient_id=e.user_id
  where m.sender_id<>e.user_id and m.created_at>=greatest(e.enabled_at,now()-interval '10 minutes')
  union all
- select e.id,'health:'||h.inbox_id||':'||h.outage_count,'whatsapp_disconnected','WhatsApp desconectado',
+ select e.id,'health:'||h.inbox_id||':'||case when h.state='connected' then 'stale:'||extract(epoch from h.last_seen_at)::bigint else h.outage_count::text end,'whatsapp_disconnected',case when h.state='connected' then 'WhatsApp sin verificación' else 'WhatsApp desconectado' end,
  case when e.user_id=i.user_id then 'Tu conexión de WhatsApp requiere atención.' else 'Una conexión de WhatsApp requiere revisión.' end,
  case when e.user_id=i.user_id then '/private-whatsapp' else '/notifications' end
  from eligible e join public.private_wa_inboxes i on i.account_id=e.account_id and (i.user_id=e.user_id or e.role in ('owner','admin'))
  join public.private_wa_health h on h.inbox_id=i.id
- where h.state in ('reconnecting','requires_link') and h.outage_since<=now()-interval '2 minutes'
+ where (h.state in ('reconnecting','requires_link') and h.outage_since<=now()-interval '2 minutes') or (h.state='connected' and h.last_seen_at<=now()-interval '5 minutes')
  union all
  select e.id,'bot:'||f.id,'bot_error','Error del BOT','Se detectó un error del flujo comercial. Revisá el sistema.','/notifications'
  from eligible e join public.flow_runs r on r.account_id=e.account_id
