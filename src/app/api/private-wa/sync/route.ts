@@ -25,6 +25,7 @@ export async function POST(req:Request){
  if(ie||!inbox)return reply({error:"Unknown inbox"},403);
  if(v.action==="connected"){
   if(inbox.linked_number&&inbox.linked_number!==v.linkedNumber)return reply({error:"Wrong number for inbox"},409);
+  if(inbox.linked_number===v.linkedNumber)return reply({ok:true});
   const {data:bound,error}=await db.from("private_wa_inboxes").update({linked_number:v.linkedNumber}).eq("id",v.inboxId).eq("account_id",v.accountId).eq("user_id",v.userId).or("linked_number.is.null,linked_number.eq."+v.linkedNumber).select("id").maybeSingle();
   return error||!bound?reply({error:"Number already linked or different number"},409):reply({ok:true});
  }
@@ -99,15 +100,23 @@ export async function POST(req:Request){
  if(Number.isInteger(c.unread_count))patch.unread_count=Math.max(0,c.unread_count);
  if(Array.isArray(c.labels))patch.labels=c.labels.slice(0,100).map((l:Record<string,unknown>)=>({id:str(l.id,80),name:str(l.name,120),color:/^#[0-9a-f]{6}$/i.test(String(l.color))?l.color:null}));
  if(c.wa_note===null||typeof c.wa_note==="string")patch.wa_note=c.wa_note===null?null:str(c.wa_note,10000);
- const {error:ce}=await db.from("private_wa_chats").upsert(patch,{onConflict:"account_id,user_id,linked_number,chat_id"});
- if(ce)return reply({error:"Chat write failed"},500);
+ const {data:existing,error:lookup}=await db.from("private_wa_chats").select("name,phone,archived,unread_count,labels,wa_note,last_message,last_message_at,sync_cursor,sync_cursor_at").match(key).maybeSingle();
+ if(lookup)return reply({error:"Chat lookup failed"},500);
+ if(!existing){
+  const {error}=await db.from("private_wa_chats").upsert(patch,{onConflict:"account_id,user_id,linked_number,chat_id",ignoreDuplicates:true});
+  if(error)return reply({error:"Chat write failed"},500);
+ }else{
+  const current=existing as Record<string,unknown>;
+  const changed=Object.fromEntries(Object.entries(patch).filter(([k,val])=>!(k in key)&&JSON.stringify(current[k])!==JSON.stringify(val)));
+  if(Object.keys(changed).length){const {error}=await db.from("private_wa_chats").update(changed).match(key);if(error)return reply({error:"Chat write failed"},500);}
+ }
  const rows=v.messages.filter((m:Record<string,unknown>)=>str(m.message_id,250)&&date(m.sent_at)).map((m:Record<string,unknown>)=>({...key,message_id:str(m.message_id,250),from_me:m.from_me===true,body:str(m.body,20000),kind:str(m.kind,40)||"chat",has_media:m.has_media===true,sent_at:date(m.sent_at)}));
  if(rows.length!==v.messages.length)return reply({error:"Invalid messages"},400);
  if(rows.length){const {error}=await db.from("private_wa_messages").upsert(rows,{onConflict:"account_id,user_id,linked_number,chat_id,message_id",ignoreDuplicates:true});if(error)return reply({error:"Message write failed"},500);}
  const {data:latest,error:le}=await db.from("private_wa_messages").select("body,kind,sent_at").match(key).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(1).maybeSingle();
  if(le)return reply({error:"Message lookup failed"},500);
- if(latest){const {error}=await db.from("private_wa_chats").update({last_message:latest.body||latest.kind,last_message_at:latest.sent_at}).match(key).or("last_message_at.is.null,last_message_at.lte."+latest.sent_at);if(error)return reply({error:"Chat timestamp failed"},500);}
- if(v.cursor&&str(v.cursor.id,250)&&date(v.cursor.at)){
+ if(latest&&(!existing||date(existing.last_message_at)!==date(latest.sent_at)||existing.last_message!==(latest.body||latest.kind))){const {error}=await db.from("private_wa_chats").update({last_message:latest.body||latest.kind,last_message_at:latest.sent_at}).match(key).or("last_message_at.is.null,last_message_at.lte."+latest.sent_at);if(error)return reply({error:"Chat timestamp failed"},500);}
+ if(v.cursor&&str(v.cursor.id,250)&&date(v.cursor.at)&&(!existing||existing.sync_cursor!==str(v.cursor.id,250)||date(existing.sync_cursor_at)!==date(v.cursor.at))){
   const {error}=await db.from("private_wa_chats").update({sync_cursor:str(v.cursor.id,250),sync_cursor_at:date(v.cursor.at)}).match(key).or("sync_cursor_at.is.null,sync_cursor_at.lte."+date(v.cursor.at));if(error)return reply({error:"Cursor write failed"},500);
  }
  return reply({ok:true});
