@@ -3,11 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
-import {
-  notificationsAccountFilter,
-  unreadCountChange,
-} from "@/lib/notifications/unread-count";
-import type { Notification } from "@/types";
+import { notificationsAccountFilter } from "@/lib/notifications/unread-count";
 
 /**
  * Count of unread notifications for the current user. Used by the
@@ -29,6 +25,7 @@ export function useUnreadNotifications(scope = "sidebar"): number {
         .from("notifications")
         .select("*", { count: "exact", head: true })
         .eq("account_id", accountId)
+        .neq("type", "agenda_reminder")
         .is("read_at", null);
       if (cancelled || error) return;
       setCount(unreadCount ?? 0);
@@ -46,21 +43,7 @@ export function useUnreadNotifications(scope = "sidebar"): number {
           table: "notifications",
           filter: notificationsAccountFilter(accountId),
         },
-        (payload) => {
-          const change = unreadCountChange(
-            {
-              eventType: payload.eventType,
-              new: payload.new as Partial<Notification>,
-              old: payload.old as Partial<Notification>,
-            },
-            accountId,
-          );
-          if (change.kind === "refetch") {
-            void loadCount();
-          } else if (change.delta !== 0) {
-            setCount((n) => Math.max(0, n + change.delta));
-          }
-        },
+        () => { void loadCount(); },
       )
       .subscribe();
 
