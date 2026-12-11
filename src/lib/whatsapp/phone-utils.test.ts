@@ -252,3 +252,21 @@ describe("isRecipientNotAllowedError", () => {
     expect(isRecipientNotAllowedError("")).toBe(false);
   });
 });
+
+import { displayLocalPhone, localMobileToWhatsApp, contactPhoneForStorage } from './phone-utils';
+
+describe('Valle local phone display and routing', () => {
+  it('strips only the Argentine mobile prefix', () => {
+    expect(displayLocalPhone('+54 9 2984 123456')).toBe('2984123456');
+    expect(displayLocalPhone('5492984123456')).toBe('2984123456');
+    expect(displayLocalPhone('2984123456')).toBe('2984123456');
+    expect(displayLocalPhone('+14155550123')).toBe('+14155550123');
+    expect(displayLocalPhone('Juan Pérez')).toBe('Juan Pérez');
+  });
+  it('restores routing without changing existing identities', () => {
+    expect(localMobileToWhatsApp('2984 123456')).toBe('5492984123456');
+    expect(localMobileToWhatsApp('+5492984123456')).toBe('5492984123456');
+    expect(localMobileToWhatsApp('123')).toBe('');
+    expect(contactPhoneForStorage('2984123456', '+5492984123456')).toBe('+5492984123456');
+  });
+});

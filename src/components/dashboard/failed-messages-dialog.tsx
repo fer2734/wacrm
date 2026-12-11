@@ -1,5 +1,6 @@
 'use client'
 
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import Link from 'next/link'
 import { useFormatter, useTranslations } from 'next-intl'
 
@@ -46,7 +47,7 @@ export function FailedMessagesDialog({
                 >
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="truncate text-sm font-medium text-foreground">
-                      {m.contactName || m.contactPhone || t('unknownContact')}
+                      {displayLocalPhone(m.contactName || m.contactPhone) || t('unknownContact')}
                     </span>
                     <time className="shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={m.at}>
                       {format.dateTime(new Date(m.at), { hour: '2-digit', minute: '2-digit' })}

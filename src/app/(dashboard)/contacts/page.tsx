@@ -1,6 +1,7 @@
 'use client';
 
-const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
+const displayPhone = displayLocalPhone;
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { toast } from 'sonner';
@@ -621,9 +622,9 @@ export default function ContactsPage() {
                     />
                   </TableCell>
                   <TableCell className="text-foreground font-medium">
-                    {contact.name || <span className="text-muted-foreground italic">{t('unnamed')}</span>}
+                    {displayPhone(contact.name) || <span className="text-muted-foreground italic">{t('unnamed')}</span>}
                   </TableCell>
-                  <TableCell className="text-muted-foreground font-mono text-xs">
+                  <TableCell className="text-muted-foreground font-mono text-xs crm-phone-display">
                     {displayPhone(contact.phone)}
                   </TableCell>
                   <TableCell className="text-muted-foreground hidden md:table-cell text-sm">

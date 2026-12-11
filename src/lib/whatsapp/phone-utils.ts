@@ -147,3 +147,21 @@ export function phoneVariants(sanitized: string): string[] {
 export function isRecipientNotAllowedError(message: string): boolean {
   return /131030|not in allowed list|not in the allowed list/i.test(message)
 }
+
+/** Argentine mobile display only, not routing. */
+export function displayLocalPhone(value?: string | null): string {
+  const raw = value ?? '';
+  const compact = raw.trim().replace(/[\s().-]/g, '');
+  return /^\+?549\d{10}$/.test(compact) ? compact.replace(/^\+?549/, '') : raw;
+}
+/** Convert Argentine mobile input at the WhatsApp boundary. */
+export function localMobileToWhatsApp(value?: string | null): string {
+  const compact = (value ?? '').trim().replace(/[\s().-]/g, '');
+  if (/^[1-9]\d{9}$/.test(compact)) return '549' + compact;
+  if (/^\+?549\d{10}$/.test(compact)) return compact.replace(/^\+/, '');
+  return parseInternationalPhone(compact) ?? '';
+}
+export function contactPhoneForStorage(value: string, original?: string | null): string {
+  if (original && value.trim() === displayLocalPhone(original).trim()) return original;
+  return localMobileToWhatsApp(value);
+}

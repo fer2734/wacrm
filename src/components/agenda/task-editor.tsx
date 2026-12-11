@@ -1,4 +1,5 @@
 "use client";
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {useEffect,useState} from 'react';
 import {toast} from 'sonner';
 import {createClient} from '@/lib/supabase/client';
@@ -18,7 +19,7 @@ export function TaskEditor({open,onOpenChange,task,day,contact}:{open:boolean;on
  const {user,accountId}=useAuth();const [title,setTitle]=useState('');const [kind,setKind]=useState('call');const [date,setDate]=useState('');const [time,setTime]=useState('09:00');const [details,setDetails]=useState('');const [saving,setSaving]=useState(false);const [month,setMonth]=useState(new Date());const [calendarOpen,setCalendarOpen]=useState(false);
  // Opening an editor intentionally resets its draft fields.
  // eslint-disable-next-line react-hooks/set-state-in-effect
- useEffect(()=>{if(!open)return;const when=task?new Date(task.starts_at):new Date(`${day??dayKey(new Date())}T09:00`);setTitle(task?.title??'');setKind(task?.kind??'call');setDate(dayKey(when));setMonth(when);setTime(`${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`);setDetails(task?[task.client_name,task.client_phone,task.notes].filter(Boolean).join('\n'):[contact?.name,contact?.phone].filter(Boolean).join('\n'));
+ useEffect(()=>{if(!open)return;const when=task?new Date(task.starts_at):new Date(`${day??dayKey(new Date())}T09:00`);setTitle(task?.title??'');setKind(task?.kind??'call');setDate(dayKey(when));setMonth(when);setTime(`${String(when.getHours()).padStart(2,'0')}:${String(when.getMinutes()).padStart(2,'0')}`);setDetails(task?[task.client_name,task.client_phone,task.notes].filter(Boolean).join('\n').split('\n').map(displayLocalPhone).join('\n'):[contact?.name,contact?.phone].filter(Boolean).map(displayLocalPhone).join('\n'));
  // Reset fields on opening a dialog, not while editing.
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[open,task?.id]);

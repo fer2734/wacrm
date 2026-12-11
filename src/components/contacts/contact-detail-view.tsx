@@ -1,6 +1,7 @@
 'use client';
 
-const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
+import { displayLocalPhone, contactPhoneForStorage } from '@/lib/whatsapp/phone-utils';
+const displayPhone = displayLocalPhone;
 import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
@@ -44,7 +45,6 @@ import {
 import { useTranslations } from 'next-intl';
 import { planCustomValueWrites } from '@/lib/contacts/custom-value-writes';
 import { contactHandle } from '@/lib/whatsapp/wa-identity';
-import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
 
 interface ContactDetailViewProps {
   open: boolean;
@@ -114,7 +114,7 @@ export function ContactDetailView({
     if (data) {
       setContact(data);
       setEditName(data.name ?? '');
-      setEditPhone(data.phone);
+      setEditPhone(displayPhone(data.phone));
       setEditEmail(data.email ?? '');
       setEditCompany(data.company ?? '');
     }
@@ -211,8 +211,8 @@ export function ContactDetailView({
     // and a country code (issue #586). Unchanged numbers — including the
     // digits-only form the inbound webhook stores — are left alone so a
     // name/email edit is never blocked by the phone field.
-    const phoneChanged = editPhone.trim() !== (contact?.phone ?? '');
-    if (phoneChanged && !parseInternationalPhone(editPhone)) {
+    const storedPhone = contactPhoneForStorage(editPhone, contact?.phone);
+    if (!storedPhone) {
       toast.error(t('toastPhoneNeedsCountryCode'));
       return;
     }
@@ -222,7 +222,7 @@ export function ContactDetailView({
       .from('contacts')
       .update({
         name: editName.trim() || null,
-        phone: editPhone.trim(),
+        phone: storedPhone,
         email: editEmail.trim() || null,
         company: editCompany.trim() || null,
         updated_at: new Date().toISOString(),
@@ -421,7 +421,7 @@ export function ContactDetailView({
                   <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-muted-foreground">
                     <button
                       onClick={copyPhone}
-                      className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
+                      className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer crm-phone-display"
                     >
                       <Phone className="size-3" />
                       {displayPhone(contactHandle(contact))}

@@ -1,3 +1,4 @@
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 
 export async function processAssignmentEmails() {
@@ -30,7 +31,7 @@ export async function processAssignmentEmails() {
       const {data:contact,error:contactError}=await db.from('contacts').select('name,phone').eq('id',conv.contact_id).eq('account_id',job.account_id).maybeSingle();
       if(contactError || !contact){await finish({status:'pending',next_attempt_at:new Date(Date.now()+60000).toISOString(),last_error:'Contact lookup failed'});continue;}
       const clean=(value:string|null|undefined)=>(value||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,160);
-      const phone=clean(contact.phone).replace(/^\+?549(?=\d{10}$)/,'')||'No disponible';
+      const phone=displayLocalPhone(clean(contact.phone))||'No disponible';
       const rawName=clean(contact.name);
       const name=rawName && !/^\+?[\d\s()-]+$/.test(rawName)?rawName:'Sin nombre';
       const escapeHtml=(value:string)=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');

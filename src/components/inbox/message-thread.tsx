@@ -1,5 +1,6 @@
 "use client";
-const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
+const displayPhone = displayLocalPhone;
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 
 import { ConversationStage } from "./conversation-stage";
@@ -984,7 +985,7 @@ export function MessageThread({
 
   const displayName = displayPhone(aliases[contact.id] || contact.name || contactHandle(contact));
   const phoneNumber = contact.phone || "";
-  const localPhoneNumber = phoneNumber.replace(/^\+?549(?=\d{10}$)/, "");
+  const localPhoneNumber = displayLocalPhone(phoneNumber);
   const messageGroups = groupMessagesByDate(messages,threadNotes.filter(n=>n.contact_id===contact?.id));
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);

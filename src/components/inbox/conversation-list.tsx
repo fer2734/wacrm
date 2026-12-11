@@ -1,6 +1,7 @@
 "use client";
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
-const displayPhone = (value?: string | null) => (value ?? "").replace(/^\+?549(?=\d{10}$)/, "");
+const displayPhone = displayLocalPhone;
 import {useContactAliases} from "@/hooks/use-contact-aliases";
 import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
@@ -718,7 +719,7 @@ function ConversationItem({
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {displayName}
           </span>
-          {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
+          {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground crm-phone-display">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
           <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{privateDerivation&&<span className="mr-1 font-semibold text-primary">Derivado</span>}{lastMessageDate}</span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">

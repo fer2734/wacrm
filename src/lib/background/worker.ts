@@ -1,3 +1,4 @@
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {startPushWorker} from "./push-worker";
 import {supabaseAdmin} from '@/lib/flows/admin-client';
 import {processAssignmentEmails} from './assignment-email';
@@ -19,7 +20,7 @@ function agendaEmailContent(task:AgendaEmailTask,phase:string,starts:number){
  const clean=(v:string|null|undefined)=>(v??'').replace(/[\r\n\t]+/g,' ').trim();
  const esc=(v:string)=>v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
  const digits=(v:string)=>v.replace(/\D/g,'');
- const localPhone=(v:string)=>digits(v).replace(/^549(?=\d{10}$)/,'');
+ const localPhone=displayLocalPhone;
  const lines=(task.notes??'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
  const isPhone=(s:string)=>/^\+?[\d ()-]{10,22}$/.test(s)&&digits(s).length>=10&&digits(s).length<=15;
  const phoneLine=lines.find(isPhone);

@@ -1,5 +1,6 @@
 'use client'
 
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import Link from 'next/link'
 import { CheckCircle2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -64,7 +65,7 @@ export function ReplyQueueCard({ data, now }: { data: DashboardOverview | null; 
             {data.attention.queue.map((q) => {
               const waited = minutesBetween(q.waitingSince, now)
               const windowLeft = (new Date(q.windowClosesAt).getTime() - now) / 60_000
-              const name = q.contactName || q.contactPhone || t('unknownContact')
+              const name = displayLocalPhone(q.contactName || q.contactPhone) || t('unknownContact')
               const assignee = q.assignedAgentId ? names.get(q.assignedAgentId) : null
               return (
                 <li key={q.conversationId}>

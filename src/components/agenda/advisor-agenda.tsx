@@ -1,4 +1,5 @@
 "use client";
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {DndContext,DragOverlay,closestCenter,PointerSensor,TouchSensor,KeyboardSensor,useSensor,useSensors,useDraggable,useDroppable,type DragEndEvent} from '@dnd-kit/core';
 import {CalendarDays,ChevronLeft,ChevronRight,GripVertical,Plus,Pencil} from 'lucide-react';
@@ -71,7 +72,7 @@ function TaskRow({task,overdue,onEdit,onComplete}:{task:AgendaTask;overdue:boole
  <div className="flex items-center gap-1"><button type="button" {...attributes} {...listeners} disabled={task.completed} className="flex size-5 shrink-0 touch-none items-center justify-center text-muted-foreground disabled:opacity-30" aria-label="Mover actividad"><GripVertical className="size-4"/></button><input aria-label={task.completed?'Marcar pendiente':'Marcar cumplida'} type="checkbox" className="size-3.5 shrink-0 accent-primary" checked={task.completed} onChange={onComplete}/></div>
  <div className="min-w-0 break-words"><span className="font-semibold text-primary">{kind}</span>{task.title&&normalizeText(task.title)!==normalizeText(kind)&&<span className="block text-[11px] text-foreground">{task.title}</span>}</div>
  <div className="col-start-2 min-w-0 break-words font-medium lg:col-start-auto">{client}</div>
- <div className="col-start-2 min-w-0 break-all tabular-nums text-foreground lg:col-start-auto">{phone}</div>
+ <div className="col-start-2 min-w-0 break-all tabular-nums text-foreground lg:col-start-auto crm-phone-display">{displayLocalPhone(phone)}</div>
  <div className="col-start-2 tabular-nums lg:col-start-auto">{dateFormat.format(when)}<span className="ml-2 lg:hidden">{timeFormat.format(when)}</span></div><div className="hidden tabular-nums lg:block">{timeFormat.format(when)}</div>
  <div className="col-start-3 row-start-1 lg:col-start-auto lg:row-start-auto"><span className={'inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold '+(task.completed?'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300':overdue?'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300':'bg-primary/10 text-primary')}>{task.completed?'Cumplida':overdue?'Atrasada':'Pendiente'}</span></div>
  <Button variant="ghost" size="icon-sm" className="col-start-3 row-start-2 size-6 lg:col-start-auto lg:row-start-auto" aria-label="Editar actividad" onClick={onEdit}><Pencil className="size-3.5"/></Button>

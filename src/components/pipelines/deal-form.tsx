@@ -1,5 +1,6 @@
 "use client";
 
+import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
@@ -321,7 +322,7 @@ export function DealForm({
                 <option value="">{t("selectContact")}</option>
                 {contactOptions.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name || c.phone}
+                    {displayLocalPhone(c.name || c.phone)}
                   </option>
                 ))}
               </select>

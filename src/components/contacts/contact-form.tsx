@@ -12,7 +12,7 @@ import {
   isUniqueViolation,
   type ExistingContact,
 } from '@/lib/contacts/dedupe';
-import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
+import { displayLocalPhone, contactPhoneForStorage } from '@/lib/whatsapp/phone-utils';
 import {
   Dialog,
   DialogContent,
@@ -74,7 +74,7 @@ export function ContactForm({
   useEffect(() => {
     if (open) {
       setName(contact?.name ?? '');
-      setPhone(contact?.phone ?? '');
+      setPhone(displayLocalPhone(contact?.phone));
       setEmail(contact?.email ?? '');
       setCompany(contact?.company ?? '');
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
@@ -87,7 +87,7 @@ export function ContactForm({
   // Runs on blur so we don't query on every keystroke.
   async function checkDuplicate() {
     if (isEdit || !accountId) return;
-    const value = phone.trim();
+    const value = contactPhoneForStorage(phone);
     if (!value) {
       setDupMatch(null);
       return;
@@ -137,8 +137,8 @@ export function ContactForm({
     // when the number actually changed — contacts created by the inbound
     // webhook store Meta's digits-only form, and editing their name must
     // not be blocked by a phone the user never touched.
-    const phoneChanged = !isEdit || phone.trim() !== (contact?.phone ?? '');
-    if (phoneChanged && !parseInternationalPhone(phone)) {
+    const storedPhone = contactPhoneForStorage(phone, isEdit ? contact?.phone : null);
+    if (!storedPhone) {
       toast.error(t('phoneNeedsCountryCode'));
       return;
     }
@@ -167,7 +167,7 @@ export function ContactForm({
           .from('contacts')
           .update({
             name: name.trim() || null,
-            phone: phone.trim(),
+            phone: storedPhone,
             email: email.trim() || null,
             company: company.trim() || null,
             updated_at: new Date().toISOString(),
@@ -181,7 +181,7 @@ export function ContactForm({
             user_id: user.id,
             account_id: accountId,
             name: name.trim() || null,
-            phone: phone.trim(),
+            phone: storedPhone,
             email: email.trim() || null,
             company: company.trim() || null,
           })
@@ -220,7 +220,7 @@ export function ContactForm({
           const existing = await findExistingContact(
             supabase,
             accountId,
-            phone.trim(),
+            storedPhone,
           );
           if (existing) setDupMatch({ contact: existing, exact: true });
         }
@@ -273,7 +273,7 @@ export function ContactForm({
                 if (dupMatch) setDupMatch(null);
               }}
               onBlur={checkDuplicate}
-              placeholder={t('phonePlaceholder')}
+              placeholder="Ej. 2984123456"
               className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
             />
             {dupMatch ? (
@@ -297,14 +297,14 @@ export function ContactForm({
                       onClick={() => onViewExisting(dupMatch.contact.id)}
                       className="font-medium underline underline-offset-2 hover:no-underline"
                     >
-                      {t('viewExisting', { name: dupMatch.contact.name || dupMatch.contact.phone })}
+                      {t('viewExisting', { name: displayLocalPhone(dupMatch.contact.name || dupMatch.contact.phone) })}
                     </button>
                   )}
                 </div>
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
-                {t('phoneHint')}
+                Código de área y número, sin 0 ni 15. Otros países: código internacional con +.
               </p>
             )}
           </div>
