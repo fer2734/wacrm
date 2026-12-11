@@ -401,7 +401,12 @@ html[data-mode="dark"] .wa-private .wa-chat-row.wa-selected {
   background: color-mix(in srgb, var(--primary) 23%, var(--card));
 }
 
-/* Desktop phone readability; mobile density unchanged. */
+/* Desktop phone typography follows the adjacent contact name, including CRM text scaling. */
 @media (min-width: 1024px) {
- .crm-phone-display, .crm-header-phone, .crm-thread .crm-header-phone { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+ .crm-phone-display { font-size: inherit; font-weight: 500; font-variant-numeric: tabular-nums; }
+ .crm-inbox-row .crm-phone-display { font-size: var(--text-sm, .875rem); font-weight: 500; }
+ .wa-private .wa-chat-row .crm-phone-display { font-size: 14px; font-weight: 600; }
+ .crm-thread .crm-header-phone { font-size: var(--text-base, 1rem); font-weight: 600; }
+ .wa-private .crm-header-phone { font-size: var(--text-sm, .875rem); font-weight: 600; }
+ .crm-header-phone { font-variant-numeric: tabular-nums; }
 }
