@@ -16,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HeaderAgenda } from "@/components/layout/header-bell";
 import { HeaderBell } from "@/components/layout/header-bell";
 import { ModeToggle } from "@/components/layout/mode-toggle";
 
@@ -79,6 +80,7 @@ export function Header({ onOpenSidebar, desktopSidebarOpen = true, onToggleDeskt
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        <HeaderAgenda />
         <HeaderBell />
         <ModeToggle />
 
