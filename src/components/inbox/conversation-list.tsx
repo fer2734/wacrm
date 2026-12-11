@@ -420,8 +420,9 @@ export function ConversationList({
             value={search}
             onChange={handleSearchChange}
             placeholder={t("searchPlaceholder")}
-            className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
+            className="border-border bg-muted pl-9 pr-10 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
           />
+          {search && <button type="button" aria-label="Limpiar búsqueda" title="Limpiar búsqueda" onClick={()=>setSearch("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-7 items-center justify-center rounded-full bg-muted-foreground/15 text-muted-foreground hover:bg-muted-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"><X className="size-4" aria-hidden="true"/></button>}
         </div>
 
         <div className="flex min-w-0 items-center gap-1.5">
