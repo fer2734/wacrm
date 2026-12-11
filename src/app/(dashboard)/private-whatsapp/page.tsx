@@ -198,7 +198,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled}:{inbox:Inbo
   const existing=exact.length===1?exact[0]:exact.length===0&&equivalent.length===1?equivalent[0]:undefined;
   if(existing){setArchived(existing.archived);setSearch("");open(existing);onHandoffHandled();return;}
   if(exact.length>1||equivalent.length>1){setSearch(display(handoffPhone));toast.error("Hay más de un chat con ese número. Elegí el correcto.");onHandoffHandled();return;}
-  setNewPhone(display(handoffPhone));setNewText("");setNewChatOpen(true);onHandoffHandled();
+  setNewPhone(handoffPhone.length>10&&display(handoffPhone)===handoffPhone?'+'+handoffPhone:display(handoffPhone));setNewText("");setNewChatOpen(true);onHandoffHandled();
  });
  function back(){window.getSelection()?.removeAllRanges();if(recording||busy){toast.error("Terminá la operación actual");return;}if(window.history.state?.privateChat)window.history.back();else{setSelected("");setMessages([]);}}
  async function patch(values:Record<string,unknown>){if(!active)return false;const {error:e}=await db.from("private_wa_chats").update(values).match({...scope,chat_id:active.chat_id});if(e){toast.error("No se pudo guardar");return false;}setChats(a=>a.map(c=>c.chat_id===active.chat_id?{...c,...values}:c));return true;}
