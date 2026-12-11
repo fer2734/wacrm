@@ -59,7 +59,7 @@ export function SettingsRail({
     >
       {RAIL_GROUPS.map(({ label, group }) => {
         const items = SETTINGS_SECTIONS.filter(
-          (s) => SECTION_META[s].group === group && (!isAgent || ['profile', 'security', 'appearance'].includes(s)) && (s !== 'sales-routing' || canManageMembers),
+          (s) => SECTION_META[s].group === group && (!isAgent || ['profile', 'security', 'appearance'].includes(s)) && (!['sales-routing','objections'].includes(s) || canManageMembers),
         );
         if (items.length === 0) return null;
         return (
@@ -92,7 +92,7 @@ export function SettingsRail({
                   )}
                 >
                   <Icon className="size-4 shrink-0" />
-                  <span className="flex-1">{s === 'sales-routing' ? meta.label : t(`sections.${s}`)}</span>
+                  <span className="flex-1">{(s === 'sales-routing'||s === 'objections') ? meta.label : t(`sections.${s}`)}</span>
                   {hints?.[s] != null ? (
                     <span
                       className={cn(

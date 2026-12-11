@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCan } from "@/hooks/use-can";
 import {useAuth} from "@/hooks/use-auth";
 import { needsStageReview } from "@/lib/flows/stage-review";
+import {CommercialObjections} from "./commercial-objections";
 import type { PipelineStage } from "@/types";
 
 export function ConversationStage({ conversationId, reviewEnabled=true }: { conversationId: string; reviewEnabled?: boolean }) {
@@ -85,6 +86,7 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
    </select>
    {due&&<button type="button" disabled={loading||saving||failed||!stageId} onClick={()=>void changeStage(stageId)} className="crm-compact-action shrink-0 rounded-md bg-primary px-2 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50">Confirmar</button>}
   </div>
+  {reviewEnabled&&<CommercialObjections key={conversationId} conversationId={conversationId}/>}
   {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")}</p>}
  </div>;
 }

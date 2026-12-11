@@ -35,6 +35,7 @@ export const SETTINGS_SECTIONS = [
   'deals',
   'members',
   'sales-routing',
+  'objections',
   'api',
 ] as const;
 
@@ -63,6 +64,7 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   deals: { id: 'deals', label: 'Deals & currency', icon: Coins, group: 'workspace' },
   members: { id: 'members', label: 'Team members', icon: UsersRound, group: 'workspace' },
   'sales-routing': { id: 'sales-routing', label: 'Distribución de clientes', icon: UsersRound, group: 'workspace' },
+  objections: { id: 'objections', label: 'Objeciones comerciales', icon: Tags, group: 'workspace' },
   api: { id: 'api', label: 'API keys', icon: KeyRound, group: 'workspace' },
 };
 
