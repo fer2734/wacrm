@@ -59,7 +59,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} desktopSidebarOpen={desktopSidebarOpen} onToggleDesktopSidebar={toggleDesktopSidebar} />
         {/* Thinner horizontal padding on mobile so cards have room to breathe. */}
-        <main className={(pathname.startsWith("/private-whatsapp")||pathname.startsWith("/chat-interno"))?"min-h-0 flex-1 overflow-hidden p-0":pathname.startsWith("/mi-panel")?"min-h-0 flex-1 overflow-y-auto p-2 sm:p-4":"min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"}>
+        <main className={(pathname.startsWith("/private-whatsapp")||pathname.startsWith("/chat-interno"))?"min-h-0 flex-1 overflow-hidden p-0":"min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"}>
           {/* Above every page: writes are being rejected and here's why.
               Renders nothing unless the account/role failed to resolve. */}
           <AccountAccessAlert />
