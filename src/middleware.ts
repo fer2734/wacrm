@@ -81,7 +81,8 @@ export async function middleware(request: NextRequest) {
       const personalSettings = ['profile', 'security', 'appearance']
       const allowedSettings = pathname === '/settings' &&
         personalSettings.includes(request.nextUrl.searchParams.get('tab') ?? '')
-      if (!allowedSettings) {
+      const allowedSupervision = pathname === '/dashboard' && user.id === '4e19cc62-ab46-449c-9235-4279c7c0d7b9'
+      if (!allowedSettings && !allowedSupervision) {
         const url = request.nextUrl.clone()
         url.pathname = pathname === '/settings' ? '/settings' : pathname.startsWith('/erp/administracion') ? '/erp' : '/inbox'
         url.search = pathname === '/settings' ? '?tab=profile' : ''
