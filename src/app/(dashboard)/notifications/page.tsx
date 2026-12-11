@@ -40,6 +40,7 @@ export default function NotificationsPage() {
       .from("notifications")
       .select("*")
       .eq("account_id", accountId)
+      .neq("type", "agenda_reminder")
       .order("created_at", { ascending: false })
       .limit(100);
     if (fetchErr) {
@@ -72,6 +73,7 @@ export default function NotificationsPage() {
         (payload) => {
           if (payload.eventType === "INSERT") {
             const row = payload.new as Notification;
+            if (row.type === "agenda_reminder") return;
             setNotifications((prev) => {
               if (!prev) return [row];
               if (prev.some((n) => n.id === row.id)) return prev;
@@ -79,6 +81,7 @@ export default function NotificationsPage() {
             });
           } else if (payload.eventType === "UPDATE") {
             const row = payload.new as Notification;
+            if (row.type === "agenda_reminder") return;
             setNotifications((prev) =>
               prev?.map((n) => (n.id === row.id ? { ...n, ...row } : n)) ??
               prev,
@@ -150,6 +153,7 @@ export default function NotificationsPage() {
       .from("notifications")
       .update({ read_at: now })
       .eq("account_id", accountId)
+      .neq("type", "agenda_reminder")
       .is("read_at", null);
     setMarkingAll(false);
     if (updateErr) {
