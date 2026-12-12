@@ -440,7 +440,7 @@ export function ConversationList({
           {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<button type="button" onClick={()=>{setStageFilter("all");setAssigneeFilter("all");}} title="Limpiar filtros comerciales" aria-label="Limpiar filtros comerciales" className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground"><X className="size-4"/></button>}
         </div>
         {stageError&&<p role="status" className="text-[11px] text-muted-foreground">No se pudieron actualizar las etapas.</p>}
-        {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<p className="text-[11px] text-muted-foreground">{filtered.length} {filtered.length===1?"conversación":"conversaciones"}</p>}
+        
         <div className="flex flex-wrap items-center gap-1">
           {!showArchives&&archivesLoaded&&canSend&&stageReady&&<button type="button" onClick={()=>setReviewSummaryOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 px-2 py-1 text-xs font-semibold">{reviewIds.size>0&&<span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>}Pendientes ({reviewIds.size})</button>}
           {!showArchives&&reviewOnly&&<button type="button" aria-pressed={true} onClick={()=>setReviewOnly(false)} className="rounded-md border border-amber-500 bg-amber-500/15 px-2 py-1 text-xs font-medium">Revisar ({reviewCount}) · Quitar filtro</button>}
@@ -584,6 +584,7 @@ export function ConversationList({
           every conversation instead of shrinking to the remaining
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
+      <div className="shrink-0 border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground">{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</div>
       <ScrollArea className="min-h-0 flex-1">
         {loading || !archivesLoaded ? (
           <div className="flex items-center justify-center py-12">
