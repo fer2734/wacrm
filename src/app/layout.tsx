@@ -32,7 +32,7 @@ export async function generateMetadata(): Promise<Metadata> {
 const metadata: Metadata = {
   manifest: "/valle-crm.webmanifest",
   appleWebApp: { capable: true, title: "Valle CRM", statusBarStyle: "default" },
-  icons: { icon: "/valle-crm-192.png", apple: "/valle-crm-192.png" },
+  icons: { icon: "/icon", apple: "/valle-crm-192.png" },
   title: {
     default: "Valle Automotores",
     template: "%s — Valle Automotores",
