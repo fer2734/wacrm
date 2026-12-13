@@ -217,7 +217,7 @@ export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarPr
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {navItems.filter((item) => item.href === "/dashboard" ? (accountRole==="owner"||accountRole==="admin"||user?.id==="4e19cc62-ab46-449c-9235-4279c7c0d7b9") : accountRole !== "agent" ||
+            {navItems.filter((item) => item.href === "/dashboard" ? (accountRole==="owner"||accountRole==="admin"||(user?.id==="4e19cc62-ab46-449c-9235-4279c7c0d7b9"||user?.id==="b64db5cb-ee07-41f0-89ca-6bd9e381bfb8")) : accountRole !== "agent" ||
               [ "/chat-interno", "/inbox", "/seguimiento", "/private-whatsapp", "/contacts", "/notifications", "/pipelines", "/agenda"].includes(item.href)).map((item) => {
               const isActive =
                 pathname === item.href ||
