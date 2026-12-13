@@ -19,7 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
-import {chatListDate,fullChatDate,stageTone} from "@/lib/whatsapp-display";
+import {chatListDate,fullChatDate,stageTone,dateWithDays} from "@/lib/whatsapp-display";
 import {useContactActivity,type ContactActivity} from "@/lib/inbox/contact-activity";
 import {TaskEditor} from "@/components/agenda/task-editor";
 import { useTranslations } from "next-intl";
@@ -746,7 +746,7 @@ function ConversationItem({
             {reviewDue && <span className="crm-review-heartbeat h-2 w-2 shrink-0 rounded-full bg-amber-500" role="img" aria-label="Revisar estado: 48 horas sin actualizar" title="Revisar estado: 48 horas sin actualizar"/>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground"><span title={contactActivity?.source==="private"?"WhatsApp privado":contactActivity?.source==="general"?"Bandeja general":"Envío no disponible"}>Ult. Vez: {fullChatDate(contactActivity?.last_sent_at)||"—"}</span>{contactActivity?.next_followup_at&&<span className="font-medium text-primary">⏰ {fullChatDate(contactActivity.next_followup_at)}</span>}</div>
+        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground"><span title={contactActivity?.source==="private"?"WhatsApp privado":contactActivity?.source==="general"?"Bandeja general":"Envío no disponible"}>Ult. Vez: {dateWithDays(contactActivity?.last_sent_at)}</span>{contactActivity?.next_followup_at&&<span className="font-medium text-primary">⏰ {fullChatDate(contactActivity.next_followup_at)}</span>}</div>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 wa-stage rounded-full px-2 py-0.5 text-[11px] font-medium" data-tone={stageTone(salesStage?.name ?? "Sin estado")} title={salesStage?.name ?? "Sin estado"}>
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
