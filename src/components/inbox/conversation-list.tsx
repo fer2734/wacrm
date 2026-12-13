@@ -19,8 +19,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
-import {chatListDate,fullChatDate,stageTone,dateWithDays} from "@/lib/whatsapp-display";
-import {useContactActivity,type ContactActivity} from "@/lib/inbox/contact-activity";
+import {fullChatDate,stageTone,dateWithDays} from "@/lib/whatsapp-display";
+import {useContactActivity,mostRecent,type ContactActivity} from "@/lib/inbox/contact-activity";
 import {TaskEditor} from "@/components/agenda/task-editor";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
@@ -689,11 +689,8 @@ function ConversationItem({
     onSelect(conversation);
   }, [onSelect, conversation]);
 
-  const assignedLatest=!!conversation.assigned_at&&stampMillis(conversation.assigned_at)>stampMillis(conversation.last_message_at);
   const privateDerivation=!!conversation.assigned_at&&conversation.private_derivation_at===conversation.assigned_at;
-  const activityDate=assignedLatest?conversation.assigned_at:(conversation.last_message_at||conversation.created_at);
-  const lastMessageDate=chatListDate(activityDate);
-  const fullDate=(assignedLatest?(privateDerivation?"Derivación privada: ":"Asignación: "):"Último mensaje: ")+fullChatDate(activityDate);
+  const lastMessageAt=mostRecent(conversation.last_message_at,contactActivity?.last_message_at);
 
   return (
     <div role="button" tabIndex={0}
@@ -731,7 +728,7 @@ function ConversationItem({
             {displayName}
           </span>
           {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground crm-phone-display">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
-          <span className="ml-auto shrink-0 text-[10px] text-muted-foreground" title={fullDate}>{privateDerivation&&<span className="mr-1 font-semibold text-primary">Derivado</span>}{lastMessageDate}</span>
+          {privateDerivation&&<span className="ml-auto shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">
@@ -746,7 +743,7 @@ function ConversationItem({
             {reviewDue && <span className="crm-review-heartbeat h-2 w-2 shrink-0 rounded-full bg-amber-500" role="img" aria-label="Revisar estado: 48 horas sin actualizar" title="Revisar estado: 48 horas sin actualizar"/>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground"><span title={contactActivity?.source==="private"?"WhatsApp privado":contactActivity?.source==="general"?"Bandeja general":"Envío no disponible"}>Ult. Vez: {dateWithDays(contactActivity?.last_sent_at)}</span>{contactActivity?.next_followup_at&&<span className="font-medium text-primary">⏰ {fullChatDate(contactActivity.next_followup_at)}</span>}</div>
+        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground"><span title="Último mensaje enviado o recibido registrado en ambas bandejas">Ult. Vez: {dateWithDays(lastMessageAt)}</span>{contactActivity?.next_followup_at&&<span className="font-medium text-primary">⏰ {fullChatDate(contactActivity.next_followup_at)}</span>}</div>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 wa-stage rounded-full px-2 py-0.5 text-[11px] font-medium" data-tone={stageTone(salesStage?.name ?? "Sin estado")} title={salesStage?.name ?? "Sin estado"}>
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
