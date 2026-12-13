@@ -9,3 +9,7 @@ export function fullChatDate(d:string|null|undefined){return d&&Number.isFinite(
 const colors:Record<string,string>={"nuevo":"blue","en gestion de unidades":"cyan","llamar mas tarde / agendado":"blue","interesado":"green","proximo a cierre":"violet","no responde llamada - envie whatsapp":"gray","no responde mensajes y corta llamada":"gray","seguimiento futuro":"violet","no interesado":"red","venta cerrada":"green","venta":"green","sin estado":"gray"};
 export function stageTone(s:string){return colors[s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim()]||"gray";}
 export function messagePreview(s:string|null){const map:Record<string,string>={ptt:"🎙 Audio",audio:"🎙 Audio",image:"📷 Foto",video:"Vídeo",document:"Documento",sticker:"Sticker",location:"Ubicación",vcard:"Contacto"};return s?map[s]||s:"";}
+
+// Whole elapsed 24-hour days, not calendar boundaries.
+export function elapsedDays(d:string|null|undefined,now=Date.now()){if(!d||!Number.isFinite(Date.parse(d)))return "";const days=Math.max(0,Math.floor((now-Date.parse(d))/86400000));return days===1?"1 día":days+" días";}
+export function dateWithDays(d:string|null|undefined,now=Date.now()){return d&&Number.isFinite(Date.parse(d))?fullChatDate(d)+" · "+elapsedDays(d,now):"—";}
