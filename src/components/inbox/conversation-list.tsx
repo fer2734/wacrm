@@ -20,6 +20,8 @@ import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
 import {chatListDate,fullChatDate,stageTone} from "@/lib/whatsapp-display";
+import {useContactActivity,type ContactActivity} from "@/lib/inbox/contact-activity";
+import {TaskEditor} from "@/components/agenda/task-editor";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import {
@@ -93,6 +95,8 @@ export function ConversationList({
   const [archivesLoaded, setArchivesLoaded] = useState(false);
   const [showArchives, setShowArchives] = useState(false);
   const [menuConversation, setMenuConversation] = useState<Conversation | null>(null);
+  const [agendaContact,setAgendaContact]=useState<{id:string;name?:string|null;phone?:string|null}|null>(null);
+  const activity=useContactActivity(conversations.map(c=>c.id),accountId&&user?.id?accountId+":"+user.id:"");
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [privateChoices,setPrivateChoices]=useState<{id:string;name:string;linked_number:string|null}[]>([]);
   const [privateLoading,setPrivateLoading]=useState(false);
@@ -601,6 +605,7 @@ export function ConversationList({
                 key={conv.id}
                 conversation={conv}
                 salesStage={salesStages[conv.id]}
+                contactActivity={activity[conv.id]}
                 reviewDue={reviewIds.has(conv.id)}
                 assigneeName={canManageMembers ? (conv.assigned_agent_id ? assigneeNames[conv.assigned_agent_id] || 'Asesor asignado' : 'Sin asignar') : undefined}
                 isActive={conv.id === activeConversationId}
@@ -613,10 +618,12 @@ export function ConversationList({
           </div>
         )}
       </ScrollArea>
+      <TaskEditor open={!!agendaContact} onOpenChange={v=>{if(!v)setAgendaContact(null)}} contact={agendaContact}/>
       <Dialog open={!!menuConversation} onOpenChange={open => {if(!open) setMenuConversation(null);}}>
         <DialogContent className="max-w-xs p-4">
           <DialogHeader><DialogTitle>Opciones del chat</DialogTitle></DialogHeader>
           <p className="truncate text-sm font-medium text-foreground">{displayPhone(menuConversation?.contact?.name || menuConversation?.contact?.phone) || "Cliente"}</p>
+          {menuConversation?.contact&&menuConversation.assigned_agent_id===user?.id&&<button type="button" className="rounded-md border px-3 py-2 text-xs" onClick={()=>{const c=menuConversation.contact;setAgendaContact({id:c.id,name:c.name,phone:c.phone});setMenuConversation(null);}}>Agendar seguimiento</button>}
           {menuConversation && canSend && <ConversationStage key={"menu-"+menuConversation.id} conversationId={menuConversation.id} reviewEnabled={false}/>}
           {canSend&&user?.id&&menuConversation?.assigned_agent_id===user.id&&/^\d{10,15}$/.test(menuConversation?.contact?.phone?.replace(/\D/g,"")||"")&&<div className="space-y-1">
             <button type="button" disabled={privateLoading} className="min-h-11 w-full rounded-lg border border-primary/30 px-3 text-sm font-semibold text-primary hover:bg-muted disabled:opacity-50" onClick={()=>void choosePrivate()}>{privateLoading?"Cargando tus WhatsApp…":"Abrir en WhatsApp privado"}</button>
@@ -639,6 +646,7 @@ export function ConversationList({
 interface ConversationItemProps {
   conversation: Conversation;
   salesStage?: SalesStageLabel;
+  contactActivity?: ContactActivity;
   reviewDue?: boolean;
   assigneeName?: string;
   isActive: boolean;
@@ -651,6 +659,7 @@ interface ConversationItemProps {
 function ConversationItem({
   conversation,
   salesStage,
+  contactActivity,
   reviewDue,
   assigneeName,
   isActive,
@@ -737,6 +746,7 @@ function ConversationItem({
             {reviewDue && <span className="crm-review-heartbeat h-2 w-2 shrink-0 rounded-full bg-amber-500" role="img" aria-label="Revisar estado: 48 horas sin actualizar" title="Revisar estado: 48 horas sin actualizar"/>}
           </div>
         </div>
+        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-foreground"><span title={contactActivity?.source==="private"?"WhatsApp privado":contactActivity?.source==="general"?"Bandeja general":"Envío no disponible"}>Ult. Vez: {fullChatDate(contactActivity?.last_sent_at)||"—"}</span>{contactActivity?.next_followup_at&&<span className="font-medium text-primary">⏰ {fullChatDate(contactActivity.next_followup_at)}</span>}</div>
         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
           <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 wa-stage rounded-full px-2 py-0.5 text-[11px] font-medium" data-tone={stageTone(salesStage?.name ?? "Sin estado")} title={salesStage?.name ?? "Sin estado"}>
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
