@@ -15,7 +15,7 @@ export const TASK_KINDS:Record<string,string>={call:'Llamada',interview:'Entrevi
 export interface AgendaTask{id:string;title:string;kind:string;starts_at:string;duration_minutes:number;client_name:string;client_phone:string;notes:string;completed:boolean;contact_id:string|null}
 export function taskTitle(task:Pick<AgendaTask,'title'|'kind'>){const kind=TASK_KINDS[task.kind]??'Actividad';return task.title===kind?kind:`${kind} · ${task.title}`}
 function dateInput(value:string){const match=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);return match?`${match[3]}-${match[2]}-${match[1]}`:value}
-export function TaskEditor({open,onOpenChange,task,day,contact}:{open:boolean;onOpenChange:(v:boolean)=>void;task?:AgendaTask|null;day?:string;contact?:{id:string;name?:string|null;phone?:string|null}|null}){
+export function TaskEditor({open,onOpenChange,task,day,contact}:{open:boolean;onOpenChange:(v:boolean)=>void;task?:AgendaTask|null;day?:string;contact?:{id:string|null;name?:string|null;phone?:string|null}|null}){
  const {user,accountId}=useAuth();const [title,setTitle]=useState('');const [kind,setKind]=useState('call');const [date,setDate]=useState('');const [time,setTime]=useState('09:00');const [details,setDetails]=useState('');const [saving,setSaving]=useState(false);const [month,setMonth]=useState(new Date());const [calendarOpen,setCalendarOpen]=useState(false);
  // Opening an editor intentionally resets its draft fields.
  // eslint-disable-next-line react-hooks/set-state-in-effect
