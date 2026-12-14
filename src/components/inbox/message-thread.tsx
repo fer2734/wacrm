@@ -41,6 +41,7 @@ import {
   Copy,
   Pencil,
   CalendarPlus,
+  MoreVertical,
   LockKeyhole,
 } from "lucide-react";
 import { differenceInHours } from "date-fns";
@@ -1022,18 +1023,18 @@ export function MessageThread({
           <div className="hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0 lg:flex-col lg:items-start">
-            <div className="flex min-w-0 flex-1 items-center gap-0.5 lg:w-full">
-              <span className="crm-header-name min-w-0 truncate text-sm font-semibold lg:whitespace-normal lg:break-words lg:[overflow-wrap:anywhere] lg:text-base" title={displayName}>{displayName}</span>
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-y-0.5">
+            <div className="flex w-full min-w-0 items-center gap-0.5">
+              <span className="crm-header-name min-w-0 break-words text-sm font-semibold leading-tight [overflow-wrap:anywhere] line-clamp-2 lg:text-base" title={displayName}>{displayName}</span>
               <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
                 aria-label="Editar nombre visible" title="Editar nombre visible"
-                className="crm-compact-action flex size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted">
+                className="crm-compact-action hidden size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted lg:flex">
                 <Pencil className="size-3.5" />
               </button>
             </div>
             <div className="crm-header-phone flex shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground">
               <span title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
-              {phoneNumber && <button type="button" className="crm-compact-action inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted sm:size-7"
+              {phoneNumber && <button type="button" className="crm-compact-action hidden size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted lg:inline-flex"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
                 onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
                 <Copy className="size-3.5" />
@@ -1054,7 +1055,8 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 pl-1 lg:flex-wrap lg:gap-1.5 lg:pl-0">
+        <div className="flex shrink-0 items-center gap-1 pl-0 lg:flex-wrap lg:gap-1.5">
+          <DropdownMenu><DropdownMenuTrigger type="button" aria-label="Más opciones del contacto" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted lg:hidden"><MoreVertical className="size-4"/></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>{setNameDraft(aliases[contact.id]||contact.name||"");setNameEditor(true);}}><Pencil className="mr-2 size-4"/>Editar nombre</DropdownMenuItem>{phoneNumber&&<DropdownMenuItem onClick={()=>void navigator.clipboard.writeText(localPhoneNumber).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar el teléfono"))}><Copy className="mr-2 size-4"/>Copiar teléfono</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
