@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual} from "node:crypto";
 import {NextResponse} from "next/server";
 import {supabaseAdmin} from "@/lib/flows/admin-client";
 import {privateWASecrets} from "@/lib/private-wa/secrets";
+import {PRIVATE_INTERNAL_KINDS_FILTER,isPrivateInternalEvent} from "@/lib/private-wa/internal-events";
 export const dynamic="force-dynamic";
 const headers={"Cache-Control":"private, no-store"};
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
@@ -52,7 +53,7 @@ export async function POST(req:Request){
   if(v.action==="bot-context"){
    const current={state:row.bot_state,revision:row.bot_revision,archived:row.archived};
    if(row.bot_state||row.archived||!str(v.messageId,250))return reply(current);
-   const excludedKinds='(e2e_notification,notification_template,notification,gp2,protocol,revoked,ciphertext,call_log,unknown)';
+   const excludedKinds=PRIVATE_INTERNAL_KINDS_FILTER;
    const {data:incoming,error:ie}=await db.from("private_wa_messages").select("sent_at").match(key).eq("message_id",v.messageId).maybeSingle();
    if(ie||!incoming)return reply({error:"Incoming message lookup failed"},500);
    const {data:old,error:oe}=await db.from("private_wa_messages").select("message_id").match(key).neq("message_id",v.messageId).not("kind","in",excludedKinds).or("from_me.eq.true,sent_at.lt."+incoming.sent_at).limit(1);
@@ -110,10 +111,11 @@ export async function POST(req:Request){
   const changed=Object.fromEntries(Object.entries(patch).filter(([k,val])=>!(k in key)&&JSON.stringify(current[k])!==JSON.stringify(val)));
   if(Object.keys(changed).length){const {error}=await db.from("private_wa_chats").update(changed).match(key);if(error)return reply({error:"Chat write failed"},500);}
  }
- const rows=v.messages.filter((m:Record<string,unknown>)=>str(m.message_id,250)&&date(m.sent_at)).map((m:Record<string,unknown>)=>({...key,message_id:str(m.message_id,250),from_me:m.from_me===true,body:str(m.body,20000),kind:str(m.kind,40)||"chat",has_media:m.has_media===true,sent_at:date(m.sent_at)}));
- if(rows.length!==v.messages.length)return reply({error:"Invalid messages"},400);
+ const validRows=v.messages.filter((m:Record<string,unknown>)=>str(m.message_id,250)&&date(m.sent_at)).map((m:Record<string,unknown>)=>({...key,message_id:str(m.message_id,250),from_me:m.from_me===true,body:str(m.body,20000),kind:str(m.kind,40)||"chat",has_media:m.has_media===true,sent_at:date(m.sent_at)}));
+ if(validRows.length!==v.messages.length)return reply({error:"Invalid messages"},400);
+ const rows=validRows.filter((m:{kind:string})=>!isPrivateInternalEvent(m.kind));
  if(rows.length){const {error}=await db.from("private_wa_messages").upsert(rows,{onConflict:"account_id,user_id,linked_number,chat_id,message_id",ignoreDuplicates:true});if(error)return reply({error:"Message write failed"},500);}
- const {data:latest,error:le}=await db.from("private_wa_messages").select("body,kind,sent_at").match(key).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(1).maybeSingle();
+ const {data:latest,error:le}=await db.from("private_wa_messages").select("body,kind,sent_at").match(key).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(1).maybeSingle();
  if(le)return reply({error:"Message lookup failed"},500);
  if(latest&&(!existing||date(existing.last_message_at)!==date(latest.sent_at)||existing.last_message!==(latest.body||latest.kind))){const {error}=await db.from("private_wa_chats").update({last_message:latest.body||latest.kind,last_message_at:latest.sent_at}).match(key).or("last_message_at.is.null,last_message_at.lte."+latest.sent_at);if(error)return reply({error:"Chat timestamp failed"},500);}
  if(v.cursor&&str(v.cursor.id,250)&&date(v.cursor.at)&&(!existing||existing.sync_cursor!==str(v.cursor.id,250)||date(existing.sync_cursor_at)!==date(v.cursor.at))){

@@ -59,7 +59,8 @@ function recordHealth(s){
  }).catch(()=>{});
 }
 
-const human=m=>!!m&&!['e2e_notification','notification_template','notification','gp2','protocol','revoked','ciphertext','call_log','unknown'].includes(m.type);
+const internalKinds=new Set(["e2e_notification","notification_template","notification","gp2","protocol","revoked","ciphertext","call_log","unknown","pinned_message","message_history_notice","biz_content_placeholder","group-history"]);
+const human=m=>!!m&&!internalKinds.has(m.type);
 const date=t=>new Date(Number(t)*1000).toISOString();
 const idOf=o=>o?._serialized||o?.id?._serialized||'';
 function msg(m){return {message_id:idOf(m.id),body:m.body||'',kind:m.type||'chat',from_me:!!m.fromMe,has_media:!!m.hasMedia,sent_at:date(m.timestamp)};}
@@ -99,10 +100,10 @@ function archiveRecentMedia(s,chatId,messages){
 async function write(s,chat,messages=[],cursor=null,extra=false){
  const c=await metadata(s,chat,extra);
  if(!validChat(c.chat_id))return;
- const rows=messages.filter(m=>m?.id&&m.timestamp).map(msg).filter(m=>m.message_id);
+ const rows=messages.filter(m=>human(m)&&m.id&&m.timestamp).map(msg).filter(m=>m.message_id);
  for(let i=0;i<rows.length;i+=50)await callback(s,{action:'batch',chat:c,messages:rows.slice(i,i+50)});
  if(!rows.length||cursor)await callback(s,{action:'batch',chat:c,messages:[],...(cursor?{cursor}: {})});
- archiveRecentMedia(s,c.chat_id,messages.slice(-12));
+ archiveRecentMedia(s,c.chat_id,messages.filter(human).slice(-12));
 }
 async function cursors(s){
  const map=new Map();
@@ -151,7 +152,7 @@ async function queueRecovery(s,chat,m){
  const job=s.events.then(()=>bot.handle(s,chat,m,{recovery:true}));s.events=job.catch(()=>{});await job;
 }
 function queueEvent(s,m){
- if(s.closed)return;
+ if(s.closed||!human(m))return;
  s.events=s.events.then(async()=>{
  if(s.closed||s.status!=='connected'){s.recover=true;return;}
  const chat=await m.getChat();if(chat.isLocked||!validChat(idOf(chat.id)))return;
