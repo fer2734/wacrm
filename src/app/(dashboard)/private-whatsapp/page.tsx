@@ -94,9 +94,9 @@ function Media({message,chatId,phone,inboxId}:{message:Msg;chatId:string;phone:s
  const [url,setUrl]=useState(""),[mime,setMime]=useState(""),[busy,setBusy]=useState(false);
  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
  async function load(){setBusy(true);try{const res=await request("media",{inboxId,linkedNumber:phone,chatId,messageId:message.message_id});const blob=await res.blob();setMime(blob.type);setUrl(URL.createObjectURL(blob));}catch(e){toast.error(e instanceof Error?e.message:"Archivo no disponible");}finally{setBusy(false);}}
- if(!url)return <div><button onClick={()=>void load()} disabled={busy} className="rounded border border-current/30 px-2 py-1 text-xs">{busy?"Cargando…":message.kind==="ptt"||message.kind==="audio"?"Reproducir audio":"Abrir archivo"}</button>{(message.kind==="ptt"||message.kind==="audio")&&<AudioTranscription key={message.message_id} load={async()=>{const res=await request("media",{inboxId,linkedNumber:phone,chatId,messageId:message.message_id});return res.blob();}}/>}</div>;
+ if(!url)return <div><button onClick={()=>void load()} disabled={busy} className="rounded border border-current/30 px-2 py-1 text-xs">{busy?"Cargando…":message.kind==="ptt"||message.kind==="audio"?"Reproducir audio":"Abrir archivo"}</button>{(message.kind==="ptt"||message.kind==="audio")&&<AudioTranscription key={message.message_id} sourceKey={JSON.stringify(["private",inboxId,phone,chatId,message.message_id])} load={async()=>{const res=await request("media",{inboxId,linkedNumber:phone,chatId,messageId:message.message_id});return res.blob();}}/>}</div>;
  if(mime.startsWith("image/"))return <img src={url} alt="Imagen del chat" className="max-h-64 max-w-full rounded-md object-contain"/>;
- if(mime.startsWith("audio/")||message.kind==="ptt"||message.kind==="audio")return <div><audio controls src={url} className="max-w-full w-56"/><AudioTranscription key={message.message_id} src={url}/></div>;
+ if(mime.startsWith("audio/")||message.kind==="ptt"||message.kind==="audio")return <div><audio controls src={url} className="max-w-full w-56"/><AudioTranscription key={message.message_id} sourceKey={JSON.stringify(["private",inboxId,phone,chatId,message.message_id])} src={url}/></div>;
  if(mime.startsWith("video/"))return <video controls src={url} className="max-w-full max-h-64"/>;
  return <a href={url} download="archivo-whatsapp" className="underline text-xs">Descargar archivo</a>;
 }
@@ -104,7 +104,7 @@ function PrivateAudio({path}:{path:string}){
  const db=useMemo(()=>createClient(),[]);const [url,setUrl]=useState("");const [busy,setBusy]=useState(false);
  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
  async function load(){setBusy(true);try{const {data,error}=await db.storage.from("private-wa-voice-notes").download(path);if(error||!data)throw Error();setUrl(URL.createObjectURL(data));}catch{toast.error("No se pudo cargar la nota de voz");}finally{setBusy(false);}}
- return url?<div><audio src={url} controls className="max-w-full w-56"/><AudioTranscription key={path} src={url}/></div>:<button className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={()=>void load()}>{busy?"Cargando…":"Reproducir nota de voz"}</button>;
+ return url?<div><audio src={url} controls className="max-w-full w-56"/><AudioTranscription key={path} sourceKey={"private-note:"+path} src={url}/></div>:<button className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={()=>void load()}>{busy?"Cargando…":"Reproducir nota de voz"}</button>;
 }
 export default function PrivateWhatsappPage(){
  const {accountId,user}=useAuth(),db=useMemo(()=>createClient(),[]);

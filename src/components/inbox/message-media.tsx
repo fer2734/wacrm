@@ -244,7 +244,7 @@ export function MediaAudioBubble({
         onClick={download}
         busy={downloading}
       />
-    </div><AudioTranscription src={message.media_url} key={message.id}/></div>
+    </div><AudioTranscription src={message.media_url} sourceKey={"general:"+message.id} key={message.id}/></div>
   );
 }
 
