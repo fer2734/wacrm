@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import WA from 'whatsapp-web.js';
 import {createMediaCache} from './media-cache.mjs';
 import {createPrivateBot} from './commercial-runner.mjs';
+import {createSyncQueue} from './sync-queue.mjs';
 const {Client,LocalAuth,MessageMedia}=WA;
 // Keep the profile on unexpected library logout; explicit user logout remains supported.
 class PersistentLocalAuth extends LocalAuth {
@@ -112,9 +113,14 @@ async function cursors(s){
  }
  return map;
 }
-async function sync(s,backfill=false){
+const syncQueue=createSyncQueue(syncNow);
+function sync(s,backfill=false){
  if(s.status!=='connected'||s.closed)return;
  if(s.syncing){if(backfill)s.backfillRequested=true;return;}
+ syncQueue.enqueue(s,backfill);
+}
+async function syncNow(s,backfill=false){
+ if(s.status!=='connected'||s.closed)return;
  s.syncing=true;s.syncError=false;if(backfill)s.historyLimited=false;
  try{
   const known=await cursors(s);
