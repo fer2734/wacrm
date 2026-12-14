@@ -2,9 +2,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from faster_whisper import WhisperModel
 import io,json,threading,hashlib,time,av,numpy as np
 from collections import OrderedDict
-model=WhisperModel('base',device='cpu',compute_type='int8',cpu_threads=1,num_workers=1,download_root='/models',local_files_only=True)
+model=WhisperModel('small',device='cpu',compute_type='int8',cpu_threads=1,num_workers=1,download_root='/models',local_files_only=True)
 lock=threading.Lock()
 cache=OrderedDict()
+VERSION='small-es-valle-v3'
 class Handler(BaseHTTPRequestHandler):
     def reply(self,status,obj):
         data=json.dumps(obj,ensure_ascii=False).encode()
@@ -15,7 +16,7 @@ class Handler(BaseHTTPRequestHandler):
         try: self.wfile.write(data)
         except (BrokenPipeError,ConnectionResetError): pass
     def do_GET(self):
-        self.reply(200 if self.path=='/health' else 404,{'ready':True})
+        self.reply(200 if self.path=='/health' else 404,{'ready':True,'model':VERSION})
     def do_POST(self):
         if self.path!='/transcribe': return self.reply(404,{'error':'No disponible'})
         try: length=int(self.headers.get('Content-Length','0'))
@@ -27,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(length)
             key=hashlib.sha256(self.headers.get('X-User-Scope','').encode()+b'\x00'+raw).hexdigest()
             now=time.monotonic()
-            if key in cache and now-cache[key][0]<3600: return self.reply(200,{'text':cache[key][1]})
+            if key in cache and now-cache[key][0]<3600: return self.reply(200,{'text':cache[key][1],'model':VERSION})
             chunks=[]; count=0
             with av.open(io.BytesIO(raw)) as container:
                 if not container.streams.audio: raise ValueError('no audio')
@@ -43,11 +44,11 @@ class Handler(BaseHTTPRequestHandler):
                     chunks.append(out.to_ndarray().reshape(-1))
             if not chunks: return self.reply(400,{'error':'Audio vacío'})
             audio=np.concatenate(chunks).astype(np.float32)/32768.0
-            segments,_=model.transcribe(audio,language='es',beam_size=5,best_of=3,vad_filter=True,condition_on_previous_text=False,hotwords='Hilux, Amarok, Ranger, Corolla, Toyota, Volkswagen, Ford, Chevrolet, Renault, Fiat, Peugeot, Citroën, Nissan, Saveiro, Oroch, Toro, Tornado, CFMOTO, Benelli, General Roca, Cipolletti, Neuquén, Allen, Río Negro, financiación, cuotas, anticipo, entrega pactada, scoring, gastos de carpeta, Valle Automotores',initial_prompt='Conversación comercial en español argentino sobre vehículos, precios, cuotas y financiación. Transcripción literal con puntuación.')
+            segments,_=model.transcribe(audio,language='es',beam_size=5,best_of=3,vad_filter=True,condition_on_previous_text=False,hotwords='Hilux, Amarok, Ranger, Corolla, CFMOTO, Neuquén, Cipolletti, General Roca, Valle Automotores',initial_prompt='Transcripción literal en español de Argentina.',temperature=[0.0,0.2,0.4],vad_parameters={'min_silence_duration_ms':700,'speech_pad_ms':400})
             result=' '.join(s.text.strip() for s in segments).strip()
             cache[key]=(now,result)
             while len(cache)>128: cache.popitem(last=False)
-            return self.reply(200,{'text':result})
+            return self.reply(200,{'text':result,'model':VERSION})
         except Exception:
             return self.reply(422,{'error':'No se pudo transcribir este audio'})
         finally: lock.release()

@@ -5,12 +5,13 @@ import { checkRateLimit } from "@/lib/rate-limit";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const MAX=16*1024*1024;
-const VERSION="base-es-valle-v2";
+const VERSION="small-es-valle-v3";
+const OLD="base-es-valle-v2";
 const headers={"Cache-Control":"no-store"};
 const fail=(error:string,status:number)=>NextResponse.json({error},{status,headers});
 const ok=(data:unknown)=>NextResponse.json(data,{headers});
 function hash(input:string|Buffer){return createHash("sha256").update(input).digest("hex");}
-function key(req:Request){const value=new URL(req.url).searchParams.get("source");return value&&value.length<=2048?hash(value):null;}
+function key(req:Request,legacy=false){const value=new URL(req.url).searchParams.get("source");return value&&value.length<=2048?hash(legacy?value:VERSION+"\n"+value):null;}
 function cross(req:Request){return req.headers.get("sec-fetch-site")==="cross-site";}
 type Saved={original_text:string;corrected_text:string|null;model_version:string};
 function saved(row:Saved){return {text:row.corrected_text??row.original_text,original:row.original_text,corrected:row.corrected_text!==null,model:row.model_version,saved:true};}
@@ -20,13 +21,16 @@ export async function GET(req:Request){
   const source=key(req);if(!source||cross(req))return fail("Solicitud inválida",400);
   const {data,error}=await supabase.from("audio_transcriptions").select("original_text,corrected_text,model_version").eq("account_id",accountId).eq("user_id",userId).eq("source_key",source).maybeSingle();
   if(error)return fail("No se pudo consultar el texto guardado",503);
-  return ok(data?saved(data):{text:null});
+  if(data)return ok(saved(data));
+  const old=await supabase.from("audio_transcriptions").select("original_text,corrected_text,model_version").eq("account_id",accountId).eq("user_id",userId).eq("source_key",key(req,true)!).maybeSingle();
+  if(old.error)return fail("No se pudo consultar el texto anterior",503);
+  return ok(old.data?saved(old.data):{text:null});
  }catch(e){return toErrorResponse(e);}
 }
 export async function PATCH(req:Request){
  try{
   const {accountId,userId,supabase}=await requireRole("agent");
-  const source=key(req);if(!source||cross(req)||!req.headers.get("content-type")?.startsWith("application/json"))return fail("Solicitud inválida",400);
+  const source=key(req,new URL(req.url).searchParams.get("model")===OLD);if(!source||cross(req)||!req.headers.get("content-type")?.startsWith("application/json"))return fail("Solicitud inválida",400);
   if(!checkRateLimit("transcribe-edit:"+userId,{limit:30,windowMs:60000}).success)return fail("Demasiadas solicitudes",429);
   if(Number(req.headers.get("content-length"))>100000)return fail("Texto demasiado largo",413);
   const raw=await req.text();if(raw.length>100000)return fail("Texto demasiado largo",413);
@@ -62,7 +66,7 @@ export async function POST(req:Request){
     const res=await fetch("http://valle-transcriber:8080/transcribe",{method:"POST",headers:{"Content-Type":"application/octet-stream","X-User-Scope":accountId+":"+userId},body,signal:AbortSignal.timeout(230000),cache:"no-store"});
     const data=await res.json().catch(()=>null);
     if(!res.ok)return fail(typeof data?.error==="string"?data.error:"No se pudo transcribir.",res.status===429?429:res.status===413?413:422);
-    if(typeof data?.text!=="string"||data.text.length>24000)return fail("Respuesta inválida",502);
+    if(data?.model!==VERSION||typeof data?.text!=="string"||data.text.length>24000)return fail("Respuesta inválida",502);
     result=data.text;
    }catch{return fail("Transcriptor temporalmente no disponible. Probá nuevamente.",503);}
   }
