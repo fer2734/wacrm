@@ -61,6 +61,32 @@ function MessageText({body}:{body:string}){
  return <p className="wa-selectable whitespace-pre-wrap [overflow-wrap:anywhere] leading-snug">{linkParts(body).map((part,i)=>part.href?<a key={i} href={part.href} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline underline-offset-2 dark:text-sky-300">{part.text}</a>:<span key={i}>{part.text}</span>)}</p>;
 }
 
+function PairingCode({code, phone}:{code:string;phone:string}){
+ const field=useRef<HTMLInputElement>(null);
+ const value=code.replace(/[\s-]/g,"");
+ async function copy(){
+  try{
+   await navigator.clipboard.writeText(value);
+  }catch{
+   const input=field.current;
+   if(!input||input.value!==value)return;
+   input.focus();
+   input.select();
+   input.setSelectionRange(0,value.length);
+   let copied=false;
+   try{copied=document.execCommand("copy");}catch{}
+   if(!copied){toast.info("Código seleccionado. Elegí Copiar en el menú del celular.");return;}
+  }
+  toast.success("Código copiado");
+ }
+ return <div className="space-y-2 rounded border border-border p-2 text-center">
+  <label className="block">Código para {phone}
+   <input ref={field} value={value} readOnly spellCheck={false} autoComplete="off" onFocus={e=>e.currentTarget.select()} className="wa-selectable mx-auto block w-full max-w-48 select-text rounded bg-transparent text-center font-mono text-xl font-semibold tracking-widest" />
+  </label>
+  <button type="button" className={button+" inline-flex min-h-11 items-center gap-2"} onClick={()=>void copy()}><Copy aria-hidden="true" className="size-4"/>Copiar código</button>
+ </div>;
+}
+
 function previousDirection(item:{kind:string;m?:Msg}){return item.kind==="message"?item.m?.from_me:undefined;}
 function Media({message,chatId,phone,inboxId}:{message:Msg;chatId:string;phone:string;inboxId:string}){
  const [url,setUrl]=useState(""),[mime,setMime]=useState(""),[busy,setBusy]=useState(false);
@@ -262,7 +288,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
    {status.status==="starting"&&!linked&&<p role="status">Preparando vinculación…</p>}
    {status.qr&&<div className="space-y-1 text-center"><img src={status.qr} alt="QR privado de vinculación" className="mx-auto w-48 rounded bg-white p-2"/><p className="text-muted-foreground">Escaneá el QR desde Dispositivos vinculados. Se actualiza automáticamente.</p></div>}
    {status.status==="pairing"&&!status.qr&&!status.code&&<p role="status">Esperando el código de vinculación…</p>}
-   {status.code&&display(status.pairPhone)===display(phone)&&<div className="rounded border border-border p-2 text-center"><p>Código para {display(status.pairPhone)}</p><p className="text-xl font-semibold tracking-widest">{status.code}</p></div>}
+   {status.code&&display(status.pairPhone)===display(phone)&&<PairingCode code={status.code} phone={display(status.pairPhone)}/>}
    <button className={button} disabled={busy} onClick={()=>void command("start")}>{status.qr?"Mostrar QR vigente":"Generar QR"}</button>
    <div className="flex gap-1"><input className="min-w-0 flex-1 rounded border border-input bg-background px-2" value={display(phone)} onChange={e=>setPhone(e.target.value)} placeholder="Ej. 2984123456" inputMode="tel" readOnly={!!linked}/><button className={button} disabled={busy||!phone} onClick={()=>void command("pair")}>Generar código</button></div>
    <p className="text-muted-foreground">WhatsApp → Dispositivos vinculados → Vincular dispositivo. Para código, elegí vincular con número de teléfono.</p>
