@@ -5,7 +5,8 @@ const TZ='America/Argentina/Salta';
 type Task={starts_at:string;kind:string;title:string;client_name:string;client_phone:string;notes:string|null;category:string};
 type Report={seller:string;date:string;through:string;generated_at:string;new_total:number;new_changed:number;new_unchanged:number;old_total:number;old_changed:number;old_unchanged:number;portfolio_total:number;completed_today:number;stages:{name:string;count:number}[];tasks:Task[]};
 export function renderDailySellerReport(r:Report,test=false){
- const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]||c));
+ const entities:Record<string,string>={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
+ const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>(entities[c]||c));
  const date=(v:string)=>v.split('-').reverse().join('/');
  const stamp=(v:string)=>new Date(v).toLocaleString('es-AR',{timeZone:TZ,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
  const phone=(v:string)=>v.replace(/\D/g,'').replace(/^(549|54)([0-9]{10})$/,'$2');
