@@ -9,8 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { fetchAllInChunks, fetchAllPages, chunk } from "@/lib/supabase/paged-query";
-import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,readManifest,missingCacheIds,reconcileCacheRows,type ListSnapshot} from "@/lib/inbox/persistent-cache";
+import { fetchAllInChunks, fetchAllPages } from "@/lib/supabase/paged-query";
+import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
 import { matchesSalesFilters } from "@/lib/inbox/sales-filters";
 import {
   CONVERSATION_SELECT,
@@ -165,6 +165,7 @@ export function ConversationList({
   const [reviewSummaryOpen,setReviewSummaryOpen]=useState(false);
   const reviewNoticeAt=useRef(0);
   const [salesStages, setSalesStages] = useState<Record<string, SalesStageLabel>>({});
+  const seededStages=useRef("");
   const conversationIdsKey = useMemo(
     () => conversations.map((conversation) => conversation.id).sort().join(","),
     [conversations]
@@ -222,7 +223,7 @@ export function ConversationList({
       if (debounce) clearTimeout(debounce);
       debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, 120);
     };
-    refresh();
+    if(seededStages.current!==accountId+":"+user.id+":"+conversationIdsKey)refresh();
     // The active conversation stage dispatches this event after a save.
     window.addEventListener("wacrm:sales-stage-changed", refresh);
     document.addEventListener("visibilitychange", refresh);
@@ -275,28 +276,32 @@ export function ConversationList({
     (async () => {
       if (!accountId || !user?.id || !accountRole) return;
       try {
-        const key=inboxCacheKey("general-list",accountId,user.id,accountRole),generation=cacheGeneration();
+        const key=inboxCacheKey("general-list-v2",accountId,user.id,accountRole),generation=cacheGeneration();
+        const catalogPromise=loadStageCatalog(accountId,user.id).catch(()=>null);
         const cache=await readInboxCache<ListSnapshot<Conversation>>(key);
-        // Always check current membership before displaying stored records.
-        const manifestRows=await readManifest((from,to)=>{
-          let query=supabase.from("conversations").select("id,updated_at,contact:contacts(updated_at,contact_tags(tags(*)))").eq("account_id",accountId);
-          if(accountRole==="agent")query=query.eq("assigned_agent_id",user.id);
-          return query.order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id").range(from,to);
-        });
         if(cancelled||generation!==cacheGeneration())return;
-        const manifest=manifestRows.map(m=>({id:m.id,version:JSON.stringify([m.updated_at,m.contact])}));
-        const missing=missingCacheIds(manifest,cache,r=>r.id);
-        const fresh:Conversation[]=[];
-        for(const ids of chunk(missing,100)){
-          let query=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId).in("id",ids);
-          if(accountRole==="agent")query=query.eq("assigned_agent_id",user.id);
-          const {data,error}=await query;if(error)throw error;
-          fresh.push(...normalizeConversations(data??[]));
+        const manifest:CacheVersion[]=[],fresh:Conversation[]=[],deals:{conversation_id:string;stage_id:string;stage_reviewed_at:string|null}[]=[];
+        for(let offset=0;;offset+=200){
+          const {data,error}=await supabase.rpc("inbox_list_delta",{p_account:accountId,p_known:cache?.versions??{},p_offset:offset,p_limit:200});
+          if(error)throw error;
+          if(cancelled||generation!==cacheGeneration())return;
+          const page=data as {manifest:CacheVersion[];fresh:Parameters<typeof normalizeConversations>[0];stages:typeof deals};
+          manifest.push(...page.manifest);fresh.push(...normalizeConversations(page.fresh));deals.push(...page.stages);
+          if(page.manifest.length<200)break;
         }
-        if(cancelled||generation!==cacheGeneration())return;
         const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.id);
+        const stages=await catalogPromise;
+        if(cancelled||generation!==cacheGeneration())return;
+        if(stages){
+          const byId=new Map(stages.map(stage=>[stage.id,stage])),next:Record<string,SalesStageLabel>={};
+          for(const deal of deals){const stage=byId.get(deal.stage_id);if(stage)next[deal.conversation_id]={...stage,reviewedAt:deal.stage_reviewed_at};}
+          seededStages.current=accountId+":"+user.id+":"+snapshot.rows.map(r=>r.id).sort().join(",");
+          setSalesStages(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);
+          setStageOptions(previous=>JSON.stringify(previous)===JSON.stringify(stages)?previous:stages);
+          setStageReady(true);setStageError(false);
+        }
         onConversationsLoadedRef.current(snapshot.rows);
-        if(!cache||missing.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
+        if(!cache||fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
       } catch(error) {
         if(cancelled)return;
         console.error("Failed to fetch conversations:",error);

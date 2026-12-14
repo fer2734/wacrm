@@ -12,8 +12,7 @@ import { TaskEditor } from "@/components/agenda/task-editor";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
-import {chunk} from "@/lib/supabase/paged-query";
-import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,missingCacheIds,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
+import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
@@ -379,20 +378,18 @@ export function MessageThread({
 
       const generation=cacheGeneration(),key=inboxCacheKey("general-messages",accountId,user.id,accountRole,conversationId);
       try{
-        const [cache,versions]=await Promise.all([readInboxCache<ListSnapshot<Message>>(key),supabase.rpc("inbox_message_cache_versions",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE})]);
-        if(versions.error)throw versions.error;
+        const cache=await readInboxCache<ListSnapshot<Message>>(key);
         if(cancelled||generation!==cacheGeneration())return;
-        const manifest=(versions.data??[]) as CacheVersion[],missing=missingCacheIds(manifest,cache,r=>r.id),fresh:Message[]=[];
-        for(const ids of chunk(missing,100)){
-          const {data,error}=await supabase.from("messages").select("*").eq("conversation_id",conversationId).in("id",ids);
-          if(error)throw error;fresh.push(...(data??[]) as Message[]);
-        }
+        const {data,error}=await supabase.rpc("inbox_message_delta",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE,p_known:cache?.versions??{}});
+        if(error)throw error;
         if(cancelled||generation!==cacheGeneration())return;
-        const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.id),newestPage=snapshot.rows.slice().reverse();
+        const page=data as {authorized:boolean;manifest:CacheVersion[];fresh:Message[]};
+        if(!page.authorized){void writeInboxCache(key,{rows:[],versions:{}},generation);onBack?.();onRefresh?.();return;}
+        const snapshot=reconcileCacheRows(page.manifest,cache,page.fresh,r=>r.id),newestPage=snapshot.rows.slice().reverse();
         if(fetchedConversationRef.current!==conversationId)setOlderPages({conversationId,hasOlder:newestPage.length===MESSAGE_PAGE_SIZE});
         fetchedConversationRef.current=conversationId;
         onMessagesLoadedRef.current(newestPage,conversationId);
-        if(!cache||missing.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
+        if(!cache||page.fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
       }catch(error){console.error("Failed to fetch messages:",error);}
       finally{if(!cancelled)setLoading(false);}
     })();
