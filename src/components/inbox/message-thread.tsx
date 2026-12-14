@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageBubble } from "./message-bubble";
+import { SharedPrivateHistory } from "./shared-private-history";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
 import { collectMediaGallery } from "@/lib/media/gallery";
@@ -1196,6 +1197,7 @@ export function MessageThread({
 
       {/* Messages Area */}
       <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-4 sm:py-4">
+        <SharedPrivateHistory key={conversation.id} conversationId={conversation.id} />
         {loading && messages.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
