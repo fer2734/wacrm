@@ -1030,7 +1030,7 @@ export function MessageThread({
             </div>
             <div className="crm-header-phone flex shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground lg:!text-[12px] lg:!font-bold">
               <span className="select-text" title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
-              {phoneNumber && <button type="button" className="crm-compact-action hidden size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted lg:inline-flex"
+              {phoneNumber && <button type="button" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
                 onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
                 <Copy className="size-3.5" />
@@ -1052,7 +1052,7 @@ export function MessageThread({
         </div>
 
         <div className="flex shrink-0 items-center gap-1 pl-0 lg:flex-wrap lg:gap-1.5">
-          <DropdownMenu><DropdownMenuTrigger type="button" aria-label="Más opciones del contacto" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted lg:hidden"><MoreVertical className="size-4"/></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>{setNameDraft(aliases[contact.id]||contact.name||"");setNameEditor(true);}}><Pencil className="mr-2 size-4"/>Editar nombre</DropdownMenuItem>{phoneNumber&&<DropdownMenuItem onClick={()=>void navigator.clipboard.writeText(localPhoneNumber).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar el teléfono"))}><Copy className="mr-2 size-4"/>Copiar teléfono</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>
+          <DropdownMenu><DropdownMenuTrigger type="button" aria-label="Más opciones del contacto" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted lg:hidden"><MoreVertical className="size-4"/></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>{setNameDraft(aliases[contact.id]||contact.name||"");setNameEditor(true);}}><Pencil className="mr-2 size-4"/>Editar nombre</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
