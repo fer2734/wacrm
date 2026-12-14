@@ -51,7 +51,7 @@ export async function processDailySellerReports(){
   const {error:claim}=await db.from('daily_seller_report_delivery').insert({account_id:ACCOUNT,user_id:p.user_id,report_date:reportDate});
   if(claim){if(claim.code==='23505')continue;throw claim;}
   const finish=async(fields:Record<string,unknown>)=>{const {error:e}=await db.from('daily_seller_report_delivery').update(fields).eq('account_id',ACCOUNT).eq('user_id',p.user_id).eq('report_date',reportDate).eq('status','sending');if(e)console.error('[daily-report] result persistence failed')};
-  const cc=[...new Set(SUPERVISORS.map(id=>verified.get(id)).filter((a):a is string=>!!a&&a.toLowerCase()!==email.toLowerCase()))].map(email=>({email}));
+  const cc=SUPERVISORS.includes(p.user_id)?[]:[...new Set(SUPERVISORS.map(id=>verified.get(id)).filter((a):a is string=>!!a&&a.toLowerCase()!==email.toLowerCase()))].map(email=>({email}));
   try{
    const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':key,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({sender:{email:sender,name:process.env.BREVO_SENDER_NAME||'Valle Automotores'},to:[{email}],...(cc.length?{cc}:{}),...renderDailySellerReport(report as Report)}),signal:AbortSignal.timeout(15000)});
    if(response.ok){const result=await response.json().catch(()=>({}));await finish({status:'sent',sent_at:new Date().toISOString(),provider_id:result.messageId??null});}
