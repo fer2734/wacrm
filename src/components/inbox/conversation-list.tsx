@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { fetchAllInChunks, fetchAllPages } from "@/lib/supabase/paged-query";
+import { fetchAllInChunks, fetchAllPages, chunk } from "@/lib/supabase/paged-query";
+import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,readManifest,missingCacheIds,reconcileCacheRows,type ListSnapshot} from "@/lib/inbox/persistent-cache";
 import { matchesSalesFilters } from "@/lib/inbox/sales-filters";
 import {
   CONVERSATION_SELECT,
@@ -274,13 +275,28 @@ export function ConversationList({
     (async () => {
       if (!accountId || !user?.id || !accountRole) return;
       try {
-        const data=await fetchAllPages<Parameters<typeof normalizeConversations>[0][number]>((from,to)=>{
-          let query=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId);
-          if(accountRole==="agent") query=query.eq("assigned_agent_id",user.id);
+        const key=inboxCacheKey("general-list",accountId,user.id,accountRole),generation=cacheGeneration();
+        const cache=await readInboxCache<ListSnapshot<Conversation>>(key);
+        // Always check current membership before displaying stored records.
+        const manifestRows=await readManifest((from,to)=>{
+          let query=supabase.from("conversations").select("id,updated_at,contact:contacts(updated_at,contact_tags(tags(*)))").eq("account_id",accountId);
+          if(accountRole==="agent")query=query.eq("assigned_agent_id",user.id);
           return query.order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id").range(from,to);
         });
-        if(cancelled)return;
-        onConversationsLoadedRef.current(normalizeConversations(data));
+        if(cancelled||generation!==cacheGeneration())return;
+        const manifest=manifestRows.map(m=>({id:m.id,version:JSON.stringify([m.updated_at,m.contact])}));
+        const missing=missingCacheIds(manifest,cache,r=>r.id);
+        const fresh:Conversation[]=[];
+        for(const ids of chunk(missing,100)){
+          let query=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId).in("id",ids);
+          if(accountRole==="agent")query=query.eq("assigned_agent_id",user.id);
+          const {data,error}=await query;if(error)throw error;
+          fresh.push(...normalizeConversations(data??[]));
+        }
+        if(cancelled||generation!==cacheGeneration())return;
+        const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.id);
+        onConversationsLoadedRef.current(snapshot.rows);
+        if(!cache||missing.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
       } catch(error) {
         if(cancelled)return;
         console.error("Failed to fetch conversations:",error);

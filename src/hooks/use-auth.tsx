@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import {clearInboxCache} from "@/lib/inbox/persistent-cache";
 import type { User } from "@supabase/supabase-js";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
 import {
@@ -367,6 +368,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } else {
         if(profileTimer)clearTimeout(profileTimer);
+        if(_event==="SIGNED_OUT")void clearInboxCache();
         lastFetchedUserIdRef.current = null;
         setProfile(null);
         setAccount(null);
@@ -395,6 +397,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } catch { /* logout must remain available */ }
     const supabase = createClient();
+    await clearInboxCache();
     await supabase.auth.signOut();
     setUser(null);
     setProfile(null);
