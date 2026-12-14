@@ -414,10 +414,29 @@ html[data-mode="dark"] .wa-private .wa-chat-row.wa-selected {
 @media (min-width: 1024px) {
   .crm-thread .crm-main-chat-header .crm-header-name {font-size:12px; font-weight:700; line-height:16px;}
   .crm-thread .crm-main-chat-header .crm-header-phone {font-size:12px; font-weight:700; line-height:15px;}
- .crm-main-chat-header > :first-child {flex-basis: 180px;}
- .crm-main-chat-header .crm-main-chat-actions {margin-left:auto;}
+
 }
 
 @media (min-width: 1024px) {
  .crm-thread.wa-private-thread header p[title], .crm-thread.wa-private-thread header .tabular-nums {font-size:12px;font-weight:700;}
 }
+
+/* Header rows must use their content height, never a vertical flex basis. */
+.crm-thread > .crm-main-chat-header {
+ display:grid;
+ grid-template-columns:minmax(0,1fr);
+ grid-template-rows:auto auto;
+ align-content:start;
+ flex:0 0 auto;
+ min-height:0;
+ height:auto;
+}
+.crm-main-chat-header > .crm-main-chat-identity,
+.crm-main-chat-header > .crm-main-chat-actions {
+ flex:none;
+ min-width:0;
+ min-height:0;
+ height:auto;
+ margin:0;
+}
+.crm-main-chat-header > .crm-main-chat-actions {justify-content:flex-end;}

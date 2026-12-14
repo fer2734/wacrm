@@ -1002,7 +1002,7 @@ export function MessageThread({
     <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="crm-main-chat-header z-20 flex shrink-0 flex-col items-stretch gap-1 border-b border-border bg-card px-2 py-1">
+      <div className="crm-main-chat-header z-20 grid shrink-0 content-start gap-0.5 border-b border-border bg-card px-2 py-1">
         <div className="crm-main-chat-identity flex min-w-0 items-center gap-1.5">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
