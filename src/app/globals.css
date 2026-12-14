@@ -412,8 +412,12 @@ html[data-mode="dark"] .wa-private .wa-chat-row.wa-selected {
 
 /* Keep vertical chat space for the message history, not fixed header controls. */
 @media (min-width: 1024px) {
- .crm-thread .crm-main-chat-header .crm-header-name {font-size:13px; font-weight:500; line-height:16px;}
- .crm-thread .crm-main-chat-header .crm-header-phone {font-size:12px; font-weight:400; line-height:15px;}
+  .crm-thread .crm-main-chat-header .crm-header-name {font-size:12px; font-weight:700; line-height:16px;}
+  .crm-thread .crm-main-chat-header .crm-header-phone {font-size:12px; font-weight:700; line-height:15px;}
  .crm-main-chat-header > :first-child {flex-basis: 180px;}
  .crm-main-chat-header .crm-main-chat-actions {margin-left:auto;}
+}
+
+@media (min-width: 1024px) {
+ .crm-thread.wa-private-thread header p[title], .crm-thread.wa-private-thread header .tabular-nums {font-size:12px;font-weight:700;}
 }

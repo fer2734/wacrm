@@ -308,6 +308,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const supabase = createClient();
     let mounted = true;
+    let profileTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleProfile=(id:string)=>{if(profileTimer)clearTimeout(profileTimer);profileTimer=setTimeout(()=>{if(mounted&&lastFetchedUserIdRef.current!==id)void fetchProfile(id);},0);};
 
     const safetyTimer = setTimeout(() => {
       if (mounted) {
@@ -335,7 +337,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // (header, sidebar) can render from the user object alone,
           // profile enriches async. Callers that need to branch on
           // profile data gate on `profileLoading` instead.
-          fetchProfile(currentUser.id);
+          scheduleProfile(currentUser.id);
         } else {
           // No user → no profile to load. Flip profileLoading off so
           // pages that gate on it don't wait forever on the logged-out
@@ -361,9 +363,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (currentUser) {
         if (currentUser.id !== lastFetchedUserIdRef.current) {
-          fetchProfile(currentUser.id);
+          scheduleProfile(currentUser.id);
         }
       } else {
+        if(profileTimer)clearTimeout(profileTimer);
         lastFetchedUserIdRef.current = null;
         setProfile(null);
         setAccount(null);
@@ -376,6 +379,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       mounted = false;
       clearTimeout(safetyTimer);
+      if(profileTimer)clearTimeout(profileTimer);
       subscription.unsubscribe();
     };
   }, [fetchProfile]);
