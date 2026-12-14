@@ -139,10 +139,10 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   const formOpen = adding || editingId !== null;
 
   return (
-    <section className="shrink-0 border-b border-border bg-card px-1.5 py-0.5 sm:px-3 sm:py-2" aria-label="Notas de seguimiento">
+    <section className="shrink-0 border-b border-border bg-card px-2 py-0.5" aria-label="Notas de seguimiento">
       <div className="flex items-center gap-2">
         {infoToggle}
-        <div className="ml-auto flex shrink-0 items-center gap-[10px]">
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button type="button" onClick={() => setMobileExpanded(x => !x)}
             aria-expanded={mobileExpanded || formOpen} aria-label="Mostrar u ocultar notas del cliente"
             className="crm-compact-action flex items-center gap-1 rounded px-1 text-left text-[11px] font-semibold text-foreground hover:bg-muted sm:text-xs">

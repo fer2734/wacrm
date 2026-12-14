@@ -580,8 +580,8 @@ export function MessageComposer({
   // ---- Render --------------------------------------------------------
 
   return (
-    <div className="crm-composer border-t border-border bg-card p-1.5 sm:p-3">
-      {onAddNote && <div className="mb-1 flex gap-1 text-xs sm:mb-2"><button type="button" disabled={recording||busy||noteAudioSaving} onClick={()=>setNoteMode(false)} className={cn("rounded-md px-2 py-1 sm:px-3 sm:py-1.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" disabled={recording||busy||!!draft} onClick={()=>setNoteMode(true)} className={cn("rounded-md px-2 py-1 sm:px-3 sm:py-1.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
+    <div className="crm-composer shrink-0 border-t border-border bg-card px-2 py-1">
+      {onAddNote && <div className="mb-1 flex gap-1 text-xs"><button type="button" disabled={recording||busy||noteAudioSaving} onClick={()=>setNoteMode(false)} className={cn("rounded-md px-2 py-0.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" disabled={recording||busy||!!draft} onClick={()=>setNoteMode(true)} className={cn("rounded-md px-2 py-0.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
       {noteMode ? <div className="space-y-1">{recording?<div className="flex items-center gap-2"><span className="shrink-0 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><progress max={MAX_RECORDING_SECONDS} value={recordSeconds} className="min-w-0 flex-1 accent-red-500"/><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:null}<div className="flex items-end gap-2"><textarea ref={noteTextareaRef} aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={1} placeholder="Escribí una nota" className="min-w-0 flex-1 resize-none min-h-[36px] rounded-xl border border-amber-400 bg-amber-50 px-2 py-1.5 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><div className="flex shrink-0 items-center gap-1.5"><Button type="button" variant="outline" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||recording||!!noteAudio||noteAudioSaving} onClick={()=>void startRecording()} aria-label="Grabar audio de nota" title="Grabar audio de nota"><Mic className="size-5"/></Button><Button type="button" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||noteSaving||!noteText.trim()} onClick={()=>void saveNote()} aria-label="Guardar nota" title="Guardar nota"><Send className="size-5"/></Button></div></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
       {replyTo && (
         <div className="mb-2">
@@ -593,10 +593,8 @@ export function MessageComposer({
         </div>
       )}
       {sessionExpired && (
-        <div className="mb-2 flex items-center justify-between rounded-lg bg-amber-500/10 px-3 py-2">
-          <p className="text-xs text-amber-400">
-            {t("sessionExpiredHint")}
-          </p>
+        <div className="mb-1 flex items-center justify-between gap-1 rounded-md bg-amber-500/10 px-2 py-0.5">
+          <p title={t("sessionExpiredHint")} className="min-w-0 text-[11px] leading-tight text-amber-700 dark:text-amber-300">Sesión expirada · Usá una plantilla</p>
           <Button
             variant="ghost"
             size="sm"
@@ -696,7 +694,7 @@ export function MessageComposer({
             // The placeholder text also surfaces the read-only state.
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
-              "order-1 min-h-[36px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-2 py-1.5 sm:min-h-[48px] sm:px-3 sm:py-2 text-sm leading-normal text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-1",
+              "order-1 min-h-[36px] min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-2 py-1.5 sm:min-h-[36px] sm:px-2 sm:py-1.5 text-sm leading-normal text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-1",
               (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
             )}
           />

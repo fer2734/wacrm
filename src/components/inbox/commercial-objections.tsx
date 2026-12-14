@@ -32,10 +32,10 @@ export function CommercialObjections({conversationId,initial,compact=false}:{con
  const res=current?await db.from("conversation_objections").update({resolved_at:new Date().toISOString(),resolved_by:user.id}).eq("id",current.id).is("resolved_at",null).select("id").single():await db.from("conversation_objections").insert({account_id:accountId,conversation_id:conversationId,objection_id:o.id}).select("id").single();
  if(res.error)throw res.error;await load();window.dispatchEvent(new Event(EVENT));toast.success(current?"Objeción marcada como superada":"Objeción registrada");
  }catch{toast.error("No se pudo guardar la objeción. Reintentá.");await load()}finally{setBusy(false)}}
- return <div className={"min-w-0 "+(compact?"mt-1":"mt-1.5")}>
- <button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)} className="flex w-full items-center justify-between gap-1 rounded-md border border-input bg-background px-2 py-1 text-left text-xs"><span className="min-w-0 truncate"><b>Objeciones</b>{ready?" · "+active.length:" · …"}</span><ChevronDown className={"size-3.5 shrink-0 "+(open?"rotate-180":"")}/></button>
- {!!active.length&&<div className="mt-1 flex flex-wrap gap-1">{active.map(x=><span key={x.id} className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">{label(x)}</span>)}</div>}
- {open&&<div className="mt-1 max-h-64 space-y-1 overflow-y-auto rounded-md border border-border bg-card p-2">
+ return <div className={"min-w-0 "+(compact?"mt-0.5":"mt-1.5")}>
+ <button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)} className={"flex w-full items-center justify-between gap-1 rounded-md border border-input bg-background px-2 text-left text-xs "+(compact?"h-6 py-0":"py-1")}><span className="min-w-0 truncate"><b>Objeciones</b>{ready?" · "+active.length:" · …"}</span><ChevronDown className={"size-3.5 shrink-0 "+(open?"rotate-180":"")}/></button>
+ {!!active.length&&(!compact||open)&&<div className="mt-1 flex flex-wrap gap-1">{active.map(x=><span key={x.id} className="rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">{label(x)}</span>)}</div>}
+ {open&&<div className="mt-1 max-h-40 space-y-1 overflow-y-auto rounded-md border border-border bg-card p-2">
  {(error||catalogFailed)&&<p role="alert" className="text-xs text-destructive">No se pudieron cargar las objeciones. <button type="button" onClick={()=>{invalidateObjections();void load()}} className="underline">Reintentar</button></p>}
  {!ready&&<p className="text-xs text-muted-foreground">Cargando…</p>}
  {items.filter(o=>o.active||active.some(x=>x.objection_id===o.id)).map(o=><label key={o.id} className="flex items-start gap-2 py-1 text-xs"><input type="checkbox" className="mt-0.5 size-4 shrink-0" checked={active.some(x=>x.objection_id===o.id)} disabled={!ready||busy||!canSendMessages||error} onChange={()=>void toggle(o)}/><span>{o.label}{!o.active?" (desactivada)":""}</span></label>)}

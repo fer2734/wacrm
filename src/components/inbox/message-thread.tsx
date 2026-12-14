@@ -1007,8 +1007,8 @@ export function MessageThread({
     <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3 lg:flex-col lg:items-stretch lg:gap-1 lg:px-3 lg:py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3">
+      <div className="crm-main-chat-header z-20 flex shrink-0 items-center justify-between gap-1 border-b border-border bg-card px-2 py-1 lg:flex-wrap lg:items-center lg:gap-x-2 lg:gap-y-0.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (
@@ -1021,21 +1021,21 @@ export function MessageThread({
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex">
+          <div className="hidden size-7 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-foreground sm:flex">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="flex min-w-0 flex-1 flex-col items-start gap-y-0.5">
+          <div className="flex min-w-0 flex-1 flex-col items-start gap-y-0">
             <div className="flex w-full min-w-0 items-center gap-0.5">
-              <span className="crm-header-name min-w-0 break-words text-sm font-semibold leading-tight [overflow-wrap:anywhere] line-clamp-2 lg:text-base" title={displayName}>{displayName}</span>
+              <span className="crm-header-name min-w-0 truncate text-[13px] font-medium leading-4" title={displayName}>{displayName}</span>
               <button type="button" onClick={() => {setNameDraft(aliases[contact.id] || contact.name || "");setNameEditor(true);}}
                 aria-label="Editar nombre visible" title="Editar nombre visible"
-                className="crm-compact-action hidden size-7 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted lg:flex">
+                className="hidden size-5 shrink-0 items-center justify-center rounded-md text-primary hover:bg-muted lg:flex">
                 <Pencil className="size-3.5" />
               </button>
             </div>
             <div className="crm-header-phone flex shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground">
               <span title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
-              {phoneNumber && <button type="button" className="crm-compact-action hidden size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted lg:inline-flex"
+              {phoneNumber && <button type="button" className="hidden size-4 shrink-0 items-center justify-center rounded text-primary hover:bg-muted lg:inline-flex"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
                 onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
                 <Copy className="size-3.5" />
@@ -1056,12 +1056,12 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 pl-0 lg:flex-wrap lg:gap-1.5">
+        <div className="crm-main-chat-actions flex shrink-0 items-center gap-0.5 pl-0 lg:gap-1">
           <DropdownMenu><DropdownMenuTrigger type="button" aria-label="Más opciones del contacto" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted lg:hidden"><MoreVertical className="size-4"/></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>{setNameDraft(aliases[contact.id]||contact.name||"");setNameEditor(true);}}><Pencil className="mr-2 size-4"/>Editar nombre</DropdownMenuItem>{phoneNumber&&<DropdownMenuItem onClick={()=>void navigator.clipboard.writeText(localPhoneNumber).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar el teléfono"))}><Copy className="mr-2 size-4"/>Copiar teléfono</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
-            className="crm-header-action inline-flex size-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-10 sm:w-auto sm:px-2">
+            className="crm-header-action inline-flex size-8 shrink-0 items-center justify-center gap-1 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-7 sm:w-auto sm:px-1.5">
             <CalendarPlus className="size-4" />
             <span className="hidden text-xs font-semibold sm:inline">Agendar</span>
           </button>
@@ -1186,7 +1186,7 @@ export function MessageThread({
 
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
-      <div className="crm-conversation-toolbar shrink-0 min-w-0">
+      <div className="crm-conversation-toolbar shrink-0 min-w-0 max-h-[32dvh] overflow-y-auto overscroll-contain">
         <ConversationStage key={conversation.id} conversationId={conversation.id} reviewEnabled={!!conversation.assigned_agent_id && (canManageMembers || conversation.assigned_agent_id===user?.id)} />
         <ConversationNotes key={contact.id} contactId={contact.id} onNotesChange={setThreadNotes} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1.5 text-xs font-semibold text-foreground hover:bg-muted">Resumen <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
         {summaryExpanded && <div className="max-h-[25dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card">
@@ -1196,7 +1196,7 @@ export function MessageThread({
       </div>
 
       {/* Messages Area */}
-      <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-4 sm:py-4">
+      <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-3 sm:py-1.5">
         <SharedPrivateHistory key={conversation.id} conversationId={conversation.id} />
         {loading && messages.length === 0 ? (
           <div className="flex items-center justify-center py-12">
