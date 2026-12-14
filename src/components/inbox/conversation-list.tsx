@@ -708,7 +708,7 @@ function ConversationItem({
         isActive && "crm-inbox-selected"
       )}
     >
-      <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} preview={messagePreview(conversation.last_message_text)||t("noMessagesYet")} unread={conversation.unread_count}
+      <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} preview={messagePreview(conversation.last_message_text ?? null)||t("noMessagesYet")} unread={conversation.unread_count}
         messageAt={lastMessageAt} stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={contactActivity?.next_followup_at}
         nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
         <ChatListStage name={salesStage?.name??"Sin estado"}/>
