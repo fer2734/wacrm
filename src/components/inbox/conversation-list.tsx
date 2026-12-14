@@ -19,8 +19,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
-import {stageTone} from "@/lib/whatsapp-display";
-import {ListActivity} from "@/components/inbox/list-activity";
+import {messagePreview} from "@/lib/whatsapp-display";
+import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS,ChatListReview} from "@/components/inbox/chat-list-content";
 import {useContactActivity,mostRecent,type ContactActivity} from "@/lib/inbox/contact-activity";
 import {TaskEditor} from "@/components/agenda/task-editor";
 import { useTranslations } from "next-intl";
@@ -672,7 +672,6 @@ function ConversationItem({
   const {aliases}=useContactAliases();
   const contact = conversation.contact;
   const displayName = displayPhone((contact?.id && aliases[contact.id]) || contact?.name || contact?.phone) || t("unknown");
-  const initials = displayName.charAt(0).toUpperCase();
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consumedRef = useRef(false);
@@ -705,56 +704,18 @@ function ConversationItem({
       onContextMenu={e => {e.preventDefault();clearPress();consumedRef.current=true;onLongPress(conversation);}}
       aria-label={`Chat de ${displayName}; mantené presionado para ${isArchived ? "desarchivar" : "archivar"}`}
       className={cn(
-        "crm-inbox-row flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
+        "crm-inbox-row "+CHAT_LIST_ROW_CLASS,
         isActive && "crm-inbox-selected"
       )}
     >
-      {/* Avatar */}
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
-        {contact?.avatar_url ? (
-          <img
-            src={contact.avatar_url}
-            alt={displayName}
-            className="h-10 w-10 rounded-full object-cover"
-          />
-        ) : (
-          initials
-        )}
-      </div>
-
-      {/* Content */}
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-1 gap-y-0">
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-            {displayName}
-          </span>
-          {number&&<span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground crm-phone-display">{number}<button type="button" aria-label="Copiar teléfono" className="inline-flex size-7 items-center justify-center text-primary" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(number).then(()=>toast.success("Teléfono copiado")).catch(()=>toast.error("No se pudo copiar"));}}><Copy className="size-3.5"/></button></span>}
-          {privateDerivation&&<span className="ml-auto shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}
-        </div>
-        <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="truncate text-xs text-muted-foreground">
-            {conversation.last_message_text || t("noMessagesYet")}
-          </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {conversation.unread_count > 0 && (
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
-                {conversation.unread_count}
-              </span>
-            )}
-            {reviewDue && <span className="crm-review-heartbeat h-2 w-2 shrink-0 rounded-full bg-amber-500" role="img" aria-label="Revisar estado: 48 horas sin actualizar" title="Revisar estado: 48 horas sin actualizar"/>}
-          </div>
-        </div>
-        <ListActivity messageAt={lastMessageAt} stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={contactActivity?.next_followup_at}/>
-        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
-          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 wa-stage rounded-full px-2 py-0.5 text-[11px] font-medium" data-tone={stageTone(salesStage?.name ?? "Sin estado")} title={salesStage?.name ?? "Sin estado"}>
-            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: salesStage?.color ?? "var(--muted-foreground)" }} />
-            <span className="truncate">{salesStage?.name ?? "Sin estado"}</span>
-          </span>
-          {reviewDue && <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-foreground">Revisar estado</span>}
-          {assigneeName && <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-primary/5 px-2 py-0.5 text-[11px] font-medium text-foreground" title={assigneeName}><span className="truncate">{assigneeName}</span></span>}
-        </div>
-        {!assigneeName && !conversation.assigned_agent_id && conversation.status !== 'closed' && <p className="mt-1 text-xs font-medium text-amber-600 dark:text-amber-400">{t('filterUnassigned')}</p>}
-      </div>
+      <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} preview={messagePreview(conversation.last_message_text)||t("noMessagesYet")} unread={conversation.unread_count}
+        messageAt={lastMessageAt} stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={contactActivity?.next_followup_at}
+        nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
+        <ChatListStage name={salesStage?.name??"Sin estado"}/>
+        {assigneeName&&<span className="max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] font-medium" title={assigneeName}>{assigneeName}</span>}
+        {!assigneeName&&!conversation.assigned_agent_id&&conversation.status!=="closed"&&<span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">{t("filterUnassigned")}</span>}
+        {reviewDue&&<ChatListReview/>}
+      </ChatListContent>
     </div>
   );
 }
