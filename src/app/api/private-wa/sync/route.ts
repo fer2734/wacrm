@@ -100,8 +100,14 @@ export async function POST(req:Request){
  if(typeof c.archived==="boolean")patch.archived=c.archived;
  if(Number.isInteger(c.unread_count))patch.unread_count=Math.max(0,c.unread_count);
  if(Array.isArray(c.labels))patch.labels=c.labels.slice(0,100).map((l:Record<string,unknown>)=>({id:str(l.id,80),name:str(l.name,120),color:/^#[0-9a-f]{6}$/i.test(String(l.color))?l.color:null}));
- if(c.wa_note===null||typeof c.wa_note==="string")patch.wa_note=c.wa_note===null?null:str(c.wa_note,10000);
- const {data:existing,error:lookup}=await db.from("private_wa_chats").select("name,phone,archived,unread_count,labels,wa_note,last_message,last_message_at,sync_cursor,sync_cursor_at").match(key).maybeSingle();
+ // Null also means the WhatsApp Business feature is unavailable; retain the last confirmed note.
+ if(typeof c.wa_note==="string"&&c.wa_note.trim()){
+  patch.wa_note=str(c.wa_note,10000);
+  if(typeof c.wa_note_id==="string")patch.wa_note_id=str(c.wa_note_id,250)||null;
+  if("wa_note_created_at" in c)patch.wa_note_created_at=date(c.wa_note_created_at);
+  if("wa_note_modified_at" in c)patch.wa_note_modified_at=date(c.wa_note_modified_at);
+ }
+ const {data:existing,error:lookup}=await db.from("private_wa_chats").select("name,phone,archived,unread_count,labels,wa_note,wa_note_id,wa_note_created_at,wa_note_modified_at,last_message,last_message_at,sync_cursor,sync_cursor_at").match(key).maybeSingle();
  if(lookup)return reply({error:"Chat lookup failed"},500);
  if(!existing){
   const {error}=await db.from("private_wa_chats").upsert(patch,{onConflict:"account_id,user_id,linked_number,chat_id",ignoreDuplicates:true});
