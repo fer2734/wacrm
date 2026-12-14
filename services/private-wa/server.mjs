@@ -71,6 +71,49 @@ async function callback(s,payload){
  if(!result.ok)throw Error('Private sync '+result.status);
  return result.json();
 }
+function noteDate(value){
+ if(value===null||value===undefined||value==='')return null;
+ const n=Number(value);
+ if(!Number.isFinite(n)||n<=0)return null;
+ const d=new Date(n<1e12?n*1000:n);
+ return Number.isFinite(d.getTime())&&d.getUTCFullYear()>=2009&&d.getTime()<=Date.now()+86400000?d.toISOString():null;
+}
+async function noteMetadata(chat){
+ if(chat.isGroup||chat.isChannel||typeof chat.getCustomerNote!=='function')return null;
+ const note=await bounded(()=>chat.getCustomerNote(),3500,'customer note');
+ // Unsupported accounts and absent notes both return null. Never erase the last known note.
+ if(!note||typeof note.content!=='string'||!note.content.trim())return null;
+ return {wa_note:note.content.slice(0,10000),wa_note_id:String(note.id||'').slice(0,250),wa_note_created_at:noteDate(note.createdAt),wa_note_modified_at:noteDate(note.modifiedAt)};
+}
+async function refreshCustomerNotes(s,chats){
+ if(s.closed||s.status!=='connected')return;
+ const now=Date.now();
+ if(!s.noteScanIds?.length){
+  if(s.noteScanAt&&now-s.noteScanAt<30*60000)return;
+  s.noteScanAt=now;
+  s.noteScanIds=chats.filter(c=>!c.isGroup&&!c.isChannel&&!c.isLocked).map(c=>idOf(c.id)).filter(validChat);
+ }
+ const byId=new Map(chats.map(c=>[idOf(c.id),c]));
+ const fingerprint=s.noteFingerprint??=new Map();
+ // One bounded slice per ordinary reconciliation, no message history downloads.
+ for(let i=0;i<50&&s.noteScanIds.length;i++){
+  if(s.closed||s.status!=='connected')break;
+  const id=s.noteScanIds.shift(),chat=byId.get(id);
+  if(!chat)continue;
+  try{
+   const note=await noteMetadata(chat);
+   if(!note)continue;
+   const hash=crypto.createHash('sha256').update(JSON.stringify(note)).digest('hex');
+   if(fingerprint.get(id)===hash)continue;
+   await callback(s,{action:'batch',chat:{chat_id:id,...note},messages:[]});
+   fingerprint.set(id,hash);
+  }catch{
+   // Do not interrupt messaging on an unavailable feature or browser timeout.
+   s.noteScanIds.push(id);
+   break;
+  }
+ }
+}
 async function metadata(s,chat,extra=false){
  const id=idOf(chat.id),out={chat_id:id,name:chat.name||'',archived:!!chat.archived,unread_count:chat.unreadCount||0};
  if(id.endsWith('@c.us'))out.phone=id.split('@')[0];
@@ -78,7 +121,7 @@ async function metadata(s,chat,extra=false){
   try{const contact=await chat.getContact();if(id.endsWith("@c.us")&&contact?.number&&/^\d{8,18}$/.test(contact.number))out.phone=contact.number;if(!out.name)out.name=contact.name||contact.pushname||'';}catch{}
   if(id.endsWith("@lid")){try{const [mapped]=await s.client.getContactLidAndPhone([id]);const pn=String(mapped?.pn||"").split("@")[0];if(/^\d{8,18}$/.test(pn))out.phone=pn;}catch{}}
   try{out.labels=(await chat.getLabels()).map(l=>({id:String(l.id),name:l.name,color:l.hexColor||l.color}));}catch{}
-  try{out.wa_note=(await chat.getCustomerNote())?.content||null;}catch{}
+  try{const note=await noteMetadata(chat);if(note)Object.assign(out,note);}catch{}
  }
  return out;
 }
@@ -143,7 +186,7 @@ async function syncNow(s,backfill=false){
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
    if(!backfill&&(chat.unreadCount>0||s.recover||fresh.some(m=>human(m)&&!m.fromMe))){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
-  if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();}
+  if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();await refreshCustomerNotes(s,chats);}
  }catch{ s.syncError=true;s.recover=true;console.error('[private-wa] sync failed',s.inbox); }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 const bot=createPrivateBot({callback,write,idOf});
