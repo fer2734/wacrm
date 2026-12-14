@@ -1,4 +1,6 @@
 "use client";
+import { AudioTranscription } from "@/components/inbox/audio-transcription";
+
 
 import { useCallback, useState } from "react";
 import {
@@ -234,7 +236,7 @@ export function MediaAudioBubble({
   const { downloading, download } = useMediaDownload(message, t);
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="min-w-0"><div className="flex items-center gap-2">
       <audio src={message.media_url} controls className="max-w-60" />
       <MediaActionButton
         icon={Download}
@@ -242,7 +244,7 @@ export function MediaAudioBubble({
         onClick={download}
         busy={downloading}
       />
-    </div>
+    </div><AudioTranscription src={message.media_url} key={message.id}/></div>
   );
 }
 

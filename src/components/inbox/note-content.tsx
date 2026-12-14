@@ -1,4 +1,6 @@
 "use client";
+import { AudioTranscription } from "@/components/inbox/audio-transcription";
+
 import {useEffect,useState} from "react";
 import {createClient} from "@/lib/supabase/client";
 const names:Record<string,string>={initial_message:"Mensaje inicial",tipo_vehiculo:"Tipo de vehículo",vehiculo:"Vehículo",marca:"Marca",modelo:"Modelo",anios:"Año aproximado",year:"Año",cilindrada:"Cilindrada",tiene_capital:"Tiene capital",capital:"Capital disponible",cuota:"Cuota mensual",nombre:"Nombre",localidad:"Localidad",usado:"Usado",tipo_operacion:"Operación"};
@@ -13,6 +15,6 @@ export function NoteContent({value}:{value:string}){
  const path=value.startsWith("audio-note:")?value.slice(11).trim():null;
  const [url,setUrl]=useState("");const [failed,setFailed]=useState(false);
  useEffect(()=>{if(!path)return;let active=true;let objectUrl="";void createClient().storage.from("private-note-audio").download(path).then(({data,error})=>{if(!active)return;if(error||!data){setFailed(true);return;}objectUrl=URL.createObjectURL(data);setUrl(objectUrl);}).catch(()=>{if(active)setFailed(true)});return()=>{active=false;if(objectUrl)URL.revokeObjectURL(objectUrl);};},[path]);
- if(path)return <div className="min-w-0 text-xs"><p className="font-medium">Nota de voz interna</p>{url?<audio controls preload="metadata" src={url} className="max-w-full w-52"/>:<p>{failed?"No se pudo cargar el audio":"Cargando audio…"}</p>}</div>;
+ if(path)return <div className="min-w-0 text-xs"><p className="font-medium">Nota de voz interna</p>{url?<div><audio controls preload="metadata" src={url} className="max-w-full w-52"/><AudioTranscription key={path} src={url}/></div>:<p>{failed?"No se pudo cargar el audio":"Cargando audio…"}</p>}</div>;
  return <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-foreground">{formatNote(value)}</p>;
 }
