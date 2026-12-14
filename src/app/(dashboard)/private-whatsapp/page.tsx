@@ -17,7 +17,7 @@ import {PRIVATE_INTERNAL_KINDS_FILTER} from "@/lib/private-wa/internal-events";
 import {useListAgenda,agendaPhone} from "@/lib/agenda/use-list-agenda";
 import {NoteContent,formatNote} from "@/components/inbox/note-content";
 import {useContactActivity,mostRecent} from "@/lib/inbox/contact-activity";
-import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,readManifest,missingCacheIds,reconcileCacheRows,type ListSnapshot} from "@/lib/inbox/persistent-cache";
+import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,readManifest,missingCacheIds,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
 import {chunk} from "@/lib/supabase/paged-query";
 import {TaskEditor} from "@/components/agenda/task-editor";
 
@@ -208,7 +208,21 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  else {if(crmMatches[menuChat.chat_id])throw Error("CRM no disponible");const {error}=await db.from("private_wa_chats").update({stage:value,stage_confirmed:value!=="Sin estado",stage_reviewed_at:new Date().toISOString()}).match({...scope,chat_id:menuChat.chat_id});if(error)throw error;}
  await Promise.all([loadChats(),loadCrmMatches(),loadCrmDetail()]);setMenuChat(null);toast.success("Estado guardado");
  }catch{toast.error("No se pudo guardar el estado");}finally{setCrmSaving(false);}}
- const loadMessages=useCallback(async()=>{if(!selected||!linked||!accountId||!user?.id||messageLoadingRef.current)return;messageLoadingRef.current=true;try{const {data,error:e}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:selected}).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(limit);if(e)throw e;if(currentChatRef.current===selected){const next=((data||[]) as Msg[]).reverse();setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}}catch{if(currentChatRef.current===selected)setMessageLoadError(true);}finally{messageLoadingRef.current=false;}},[db,selected,linked,accountId,user?.id,scope,limit]);
+ const loadMessages=useCallback(async()=>{if(!selected||!linked||!accountId||!user?.id||messageLoadingRef.current)return;messageLoadingRef.current=true;const generation=cacheGeneration(),key=inboxCacheKey("private-messages",accountId,user.id,inbox.id,linked,selected);
+ try{let next:Msg[];
+ const select="message_id,body,kind,from_me,has_media,sent_at";
+ if(limit<=1000){
+  const [cache,versions]=await Promise.all([readInboxCache<ListSnapshot<Msg>>(key),db.rpc("private_wa_message_cache_versions",{p_inbox:inbox.id,p_chat:selected,p_limit:limit})]);
+  if(versions.error)throw versions.error;
+  if(currentChatRef.current!==selected||linkedRef.current!==linked||generation!==cacheGeneration())return;
+  const manifest=(versions.data??[]) as CacheVersion[],missing=missingCacheIds(manifest,cache,r=>r.message_id),fresh:Msg[]=[];
+  for(const ids of chunk(missing,100)){const {data,error}=await db.from("private_wa_messages").select(select).match({...scope,chat_id:selected}).in("message_id",ids).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER);if(error)throw error;fresh.push(...((data??[]) as Msg[]));}
+  if(currentChatRef.current!==selected||linkedRef.current!==linked||generation!==cacheGeneration())return;
+  const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.message_id);next=snapshot.rows.slice().reverse();
+  if(!cache||missing.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
+ }else{const {data,error}=await db.from("private_wa_messages").select(select).match({...scope,chat_id:selected}).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(limit);if(error)throw error;next=((data??[]) as Msg[]).reverse();}
+ if(currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
+ }catch{if(currentChatRef.current===selected)setMessageLoadError(true);}finally{messageLoadingRef.current=false;}},[db,selected,linked,accountId,user?.id,scope,limit,inbox.id]);
  useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus]);
  useEffect(()=>{void loadChats();const id=setInterval(()=>{if(document.visibilityState==="visible"){void loadChats();setNow(Date.now());}},15000);return()=>clearInterval(id);},[loadChats]);
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);

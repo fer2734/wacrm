@@ -12,6 +12,8 @@ import { TaskEditor } from "@/components/agenda/task-editor";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
+import {chunk} from "@/lib/supabase/paged-query";
+import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,missingCacheIds,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
@@ -190,7 +192,7 @@ export function MessageThread({
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
 
-  const { user, accountId, canManageMembers } = useAuth();
+  const { user, accountId, accountRole, canManageMembers } = useAuth();
   const [transferPermission,setTransferPermission]=useState<string|null>(null);
   const [assignBusy,setAssignBusy]=useState(false);
   const canTransferOwn=!!user?.id&&transferPermission===user.id&&conversation?.assigned_agent_id===user.id;
@@ -367,7 +369,7 @@ export function MessageThread({
   // arriving while the thread is open don't trigger a full refetch —
   // they only flip hasUnread, which only the reset effect listens to.
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId||!accountId||!user?.id||!accountRole) return;
 
     const supabase = createClient();
     let cancelled = false;
@@ -375,28 +377,24 @@ export function MessageThread({
     (async () => {
       if (fetchedConversationRef.current !== conversationId) setLoading(true);
 
-      const { data, error } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("conversation_id", conversationId)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(MESSAGE_PAGE_SIZE);
-
-      if (cancelled) return;
-
-      if (error) {
-        console.error("Failed to fetch messages:", error);
-      } else {
-        const newestPage = ((data ?? []) as Message[]).slice().reverse();
-        if (fetchedConversationRef.current !== conversationId) {
-          setOlderPages({ conversationId, hasOlder: newestPage.length === MESSAGE_PAGE_SIZE });
+      const generation=cacheGeneration(),key=inboxCacheKey("general-messages",accountId,user.id,accountRole,conversationId);
+      try{
+        const [cache,versions]=await Promise.all([readInboxCache<ListSnapshot<Message>>(key),supabase.rpc("inbox_message_cache_versions",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE})]);
+        if(versions.error)throw versions.error;
+        if(cancelled||generation!==cacheGeneration())return;
+        const manifest=(versions.data??[]) as CacheVersion[],missing=missingCacheIds(manifest,cache,r=>r.id),fresh:Message[]=[];
+        for(const ids of chunk(missing,100)){
+          const {data,error}=await supabase.from("messages").select("*").eq("conversation_id",conversationId).in("id",ids);
+          if(error)throw error;fresh.push(...(data??[]) as Message[]);
         }
-        fetchedConversationRef.current = conversationId;
-        onMessagesLoadedRef.current(newestPage, conversationId);
-      }
-
-      if (!cancelled) setLoading(false);
+        if(cancelled||generation!==cacheGeneration())return;
+        const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.id),newestPage=snapshot.rows.slice().reverse();
+        if(fetchedConversationRef.current!==conversationId)setOlderPages({conversationId,hasOlder:newestPage.length===MESSAGE_PAGE_SIZE});
+        fetchedConversationRef.current=conversationId;
+        onMessagesLoadedRef.current(newestPage,conversationId);
+        if(!cache||missing.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
+      }catch(error){console.error("Failed to fetch messages:",error);}
+      finally{if(!cancelled)setLoading(false);}
     })();
 
     return () => {
@@ -406,7 +404,7 @@ export function MessageThread({
     // the realtime channel reconnects or the tab regains focus —
     // realtime is best-effort and any message events sent while the WS
     // was disconnected or throttled are otherwise lost.
-  }, [conversationId, resyncToken]);
+  }, [conversationId, resyncToken,accountId,user?.id,accountRole]);
 
   const loadOlderMessages = useCallback(async () => {
     const oldest = messages.find((m) => !isTempMessage(m));
