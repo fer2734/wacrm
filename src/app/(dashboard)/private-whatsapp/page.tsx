@@ -150,6 +150,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  const ownAgenda=useListAgenda(accountId,user?.id);
 
  const [transferTargets,setTransferTargets]=useState<{user_id:string;full_name:string|null}[]>([]),[targetAdvisor,setTargetAdvisor]=useState(""),[transferBusy,setTransferBusy]=useState(false),[transferChat,setTransferChat]=useState<Chat|null>(null),[transferLoading,setTransferLoading]=useState(false),[transferError,setTransferError]=useState(false),[transferPermission,setTransferPermission]=useState<string|null>(null);
+ const [shareHistory,setShareHistory]=useState<boolean|null>(null);
  const canTransfer=!!user?.id&&(canManageMembers||transferPermission===accountId+":"+user.id);
  const [menuChat,setMenuChat]=useState<Chat|null>(null),[menuDetail,setMenuDetail]=useState<CRMMatch|null>(null),[menuLoading,setMenuLoading]=useState(false),[recordSeconds,setRecordSeconds]=useState(0);
  const pressTimer=useRef<ReturnType<typeof setTimeout>|null>(null),pressOrigin=useRef({x:0,y:0}),pressConsumed=useRef(false);
