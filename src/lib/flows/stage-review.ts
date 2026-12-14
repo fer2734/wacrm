@@ -1,4 +1,4 @@
-export const STAGE_REVIEW_MS=48*60*60*1000;
+export const STAGE_REVIEW_MS=72*60*60*1000;
 export const STAGE_REVIEW_NOTICE_MS=STAGE_REVIEW_MS;
 export function needsStageReview(stageName:string|null|undefined, reviewedAt:string|null|undefined, now=Date.now(), archived=false):boolean {
  if(archived||!stageName||!reviewedAt)return false;
