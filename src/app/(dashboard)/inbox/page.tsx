@@ -102,6 +102,13 @@ function InboxPageInner() {
    * below reconciles to the stored value right after mount instead.
    */
   const [contactPanelOpen, setContactPanelOpen] = useState(true);
+  const [desktop,setDesktop]=useState(false);
+  useEffect(()=>{
+    const media=window.matchMedia("(min-width: 1024px)");
+    const sync=()=>setDesktop(media.matches);
+    sync();media.addEventListener("change",sync);
+    return()=>media.removeEventListener("change",sync);
+  },[]);
   const [paneWidths,setPaneWidths]=useState<PaneWidths>(DEFAULT_WIDTHS);
   const [paneReady,setPaneReady]=useState(false);
   const [availableWidth,setAvailableWidth]=useState(1100);
@@ -680,7 +687,7 @@ function InboxPageInner() {
   // it back to the list. On lg+ both panes render side-by-side as
   // before, unchanged.
   const hasActiveConv = !!activeConversation;
-  const showDetails=contactPanelOpen&&!!activeContact;
+  const showDetails=desktop&&contactPanelOpen&&!!activeContact;
   const minList=180,minDetails=200;
   const minThread=300;
   const budget=Math.max(minList+(showDetails?minDetails:0),availableWidth-minThread-(showDetails?12:6));
@@ -719,6 +726,7 @@ function InboxPageInner() {
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
+            paused={!desktop&&hasActiveConv}
           />
         </div>
 

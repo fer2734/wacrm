@@ -58,6 +58,9 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  // Open-thread reads do not share list snapshots or pending requests.
  const detailRead=method==="GET"&&(resource==="messages"||resource==="private_wa_messages"||resource==="private_wa_notes"||resource==="contact_notes"||resource==="pipeline_stages"||((resource==="deals"||resource==="conversation_archives")&&url.searchParams.has("conversation_id")));
  if(detailRead||(rpc&&resource==="rpc_inbox_message_delta"&&method==="POST"))return fetch(input,{...init,cache:"no-store"});
+ // Cancellable list work must stop on mobile when the list is hidden.
+ // The authorized shared list retains its own snapshot, not the network task.
+ if(init?.signal&&((method==="GET"&&["conversations","deals","conversation_archives"].includes(resource))||(rpc&&method==="POST"&&resource==="rpc_valle_contact_activity_v2")))return fetch(input,{...init,cache:"no-store"});
  const allowed=!!reads[resource]&&(method==="GET"||(method==="POST"&&rpc&&typeof init?.body==="string"));
  if(!allowed){
   const mutates=method!=="GET"&&method!=="HEAD"&&!(rpc&&(nonMutatingRpc.has(path.slice(4))||reads[resource]));

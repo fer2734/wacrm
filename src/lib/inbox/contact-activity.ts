@@ -7,13 +7,34 @@ export async function loadContactActivity(ids:string[],signal?:AbortSignal):Prom
  for(let i=0;i<unique.length;i+=200){const query=db.rpc("valle_contact_activity_v2",{p_conversations:unique.slice(i,i+200)});const {data,error}=await (signal?query.abortSignal(signal):query);if(error)throw error;for(const row of (data||[]) as ContactActivity[])result[row.conversation_id]=row;}
  return result;
 }
-export function useContactActivity(ids:string[],identity:string){
+export function useContactActivity(ids:string[],identity:string,enabled=true){
  const key=[...new Set(ids.filter(Boolean))].sort().join(",");
  const [snapshot,setSnapshot]=useState<{identity:string;data:Record<string,ContactActivity>}>({identity:"",data:{}});
- useEffect(()=>{let cancelled=false,running=false;const controller=new AbortController();const refresh=async()=>{if(running||document.visibilityState!=="visible")return;running=true;try{const data=await loadContactActivity(key?key.split(","):[],controller.signal);if(!cancelled)setSnapshot({identity,data});}catch{}finally{running=false;}};
- if(identity){void refresh();}const timer=setInterval(()=>void refresh(),60000);window.addEventListener("wacrm-agenda-changed",refresh);window.addEventListener("focus",refresh);const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","messages","conversations","private_activity","advisor_tasks"].includes(t))void refresh();};window.addEventListener("wacrm:cache-change",changed);
- return()=>{cancelled=true;controller.abort();clearInterval(timer);window.removeEventListener("wacrm-agenda-changed",refresh);window.removeEventListener("focus",refresh);window.removeEventListener("wacrm:cache-change",changed);};
- },[key,identity]);
+ useEffect(()=>{
+  if(!enabled||!identity||!key)return;
+  let cancelled=false,running=false,dirty=false,lastStarted=0;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  const controller=new AbortController();
+  const schedule=()=>{
+   if(cancelled)return;dirty=true;
+   if(running||timer||document.visibilityState!=="visible")return;
+   timer=setTimeout(()=>{timer=undefined;void refresh();},Math.max(500,15000-(Date.now()-lastStarted)));
+  };
+  const refresh=async()=>{
+   if(cancelled||running||document.visibilityState!=="visible")return;
+   running=true;dirty=false;lastStarted=Date.now();
+   try{const data=await loadContactActivity(key.split(","),controller.signal);if(!cancelled)setSnapshot({identity,data});}
+   catch{/* retain the last successful snapshot */}
+   finally{running=false;if(dirty&&!cancelled)schedule();}
+  };
+  schedule();
+  const interval=setInterval(schedule,60000);
+  window.addEventListener("wacrm-agenda-changed",schedule);
+  window.addEventListener("focus",schedule);
+  const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","messages","conversations","conversation_row","private_activity","advisor_tasks","agenda_row"].includes(t))schedule();};
+  window.addEventListener("wacrm:cache-change",changed);
+  return()=>{cancelled=true;controller.abort();if(timer)clearTimeout(timer);clearInterval(interval);window.removeEventListener("wacrm-agenda-changed",schedule);window.removeEventListener("focus",schedule);window.removeEventListener("wacrm:cache-change",changed);};
+ },[key,identity,enabled]);
  return snapshot.identity===identity?snapshot.data:{};
 }
 export const mostRecent=(a:string|null|undefined,b:string|null|undefined)=>a&&b?(Date.parse(a)>=Date.parse(b)?a:b):a||b||null;

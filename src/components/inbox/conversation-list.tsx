@@ -52,6 +52,7 @@ interface ConversationListProps {
    * or the tab was throttled. Optional so existing callers keep working.
    */
   resyncToken?: number;
+  paused?: boolean;
 }
 
 
@@ -70,6 +71,7 @@ export function ConversationList({
   conversations,
   onConversationsLoaded,
   resyncToken = 0,
+  paused = false,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
   const {aliases}=useContactAliases();
@@ -81,7 +83,7 @@ export function ConversationList({
   const [stageError, setStageError] = useState(false);
   const [assigneeNames, setAssigneeNames] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (!canManageMembers || !accountId) return;
+    if (paused || !canManageMembers || !accountId) return;
     let cancelled = false;
     const load = async () => {
       const {data, error} = await createClient().from('profiles').select('user_id,full_name').eq('account_id',accountId).in('account_role',['owner','admin','agent']);
@@ -89,7 +91,7 @@ export function ConversationList({
     };
     void load();
     return () => { cancelled = true; };
-  }, [canManageMembers, accountId, resyncToken]);
+  }, [canManageMembers, accountId, resyncToken, paused]);
   const router = useRouter();
   const canSend = useCan("send-messages");
   const [newContactOpen, setNewContactOpen] = useState(false);
@@ -98,7 +100,7 @@ export function ConversationList({
   const [showArchives, setShowArchives] = useState(false);
   const [menuConversation, setMenuConversation] = useState<Conversation | null>(null);
   const [agendaContact,setAgendaContact]=useState<{id:string;name?:string|null;phone?:string|null}|null>(null);
-  const activity=useContactActivity(conversations.map(c=>c.id),accountId&&user?.id?accountId+":"+user.id:"");
+  const activity=useContactActivity(conversations.map(c=>c.id),accountId&&user?.id?accountId+":"+user.id:"",!paused);
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [privateChoices,setPrivateChoices]=useState<{id:string;name:string;linked_number:string|null}[]>([]);
   const [privateLoading,setPrivateLoading]=useState(false);
@@ -123,17 +125,18 @@ export function ConversationList({
 
   const assignmentsKey=useMemo(()=>conversations.map(c=>c.id+":"+(c.assigned_at??"")).sort().join(","),[conversations]);
   useEffect(() => {
-    if (!user?.id || !accountId) return;
+    if (paused || !user?.id || !accountId) return;
     let cancelled = false;
+    const controller=new AbortController();
     void createClient().from("conversation_archives").select("conversation_id")
-      .eq("user_id", user.id).eq("account_id",accountId).then(({data,error}) => {
+      .eq("user_id", user.id).eq("account_id",accountId).abortSignal(controller.signal).then(({data,error}) => {
         if(cancelled) return;
         if(error) toast.error("No se pudieron cargar los chats archivados");
         else setArchivedIds(new Set((data ?? []).map(row => row.conversation_id)));
         setArchivesLoaded(true);
       });
-    return () => { cancelled = true; };
-  }, [user?.id, accountId, assignmentsKey]);
+    return () => { cancelled = true; controller.abort(); };
+  }, [user?.id, accountId, assignmentsKey, paused]);
 
   const changeArchived = useCallback(async (conv: Conversation, archive: boolean) => {
     if (!user?.id || !accountId || archiveBusy) return;
@@ -154,9 +157,10 @@ export function ConversationList({
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    if(paused)return;
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [paused]);
   const [loading, setLoading] = useState(true);
 
   // Sales stages are persisted on the opportunity (deals.stage_id), not
@@ -172,8 +176,9 @@ export function ConversationList({
   );
 
   useEffect(() => {
-    if (!accountId || !user?.id) return;
+    if (paused || !accountId || !user?.id) return;
     const supabase = createClient();
+    const controller=new AbortController();
     const conversationIds = conversationIdsKey ? conversationIdsKey.split(",") : [];
     let cancelled = false;
     let request = 0;
@@ -192,7 +197,7 @@ export function ConversationList({
             (ids,from,to) => supabase.from("deals")
               .select("conversation_id,stage_id,created_at,stage_reviewed_at")
               .eq("account_id",accountId).in("conversation_id",ids)
-              .order("created_at").order("id").range(from,to)
+              .order("created_at").order("id").range(from,to).abortSignal(controller.signal)
           ),
           loadStageCatalog(accountId,user.id)
         ]);
@@ -221,7 +226,7 @@ export function ConversationList({
     const refresh = () => {
       if (cancelled || document.visibilityState !== "visible") return;
       if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, 120);
+      debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, 900);
     };
     if(seededStages.current!==accountId+":"+user.id+":"+conversationIdsKey)refresh();
     // The active conversation stage dispatches this event after a save.
@@ -237,13 +242,14 @@ export function ConversationList({
     const timer = window.setInterval(refresh, 60_000);
     return () => {
       cancelled = true;
+      controller.abort();
       if (debounce) clearTimeout(debounce);
       window.clearInterval(timer);
       window.removeEventListener("wacrm:sales-stage-changed", refresh);
       document.removeEventListener("visibilitychange", refresh);
       void supabase.removeChannel(channel);
     };
-  }, [conversationIdsKey,accountId,user?.id]);
+  }, [conversationIdsKey,accountId,user?.id,paused]);
 
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
@@ -270,6 +276,7 @@ export function ConversationList({
   });
 
   useEffect(() => {
+    if(paused)return;
     const supabase = createClient();
     let cancelled = false;
     const controller = new AbortController();
@@ -303,7 +310,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken,accountId,accountRole,user?.id]);
+  }, [resyncToken,accountId,accountRole,user?.id,paused]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
@@ -340,7 +347,7 @@ export function ConversationList({
   const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>archivesLoaded && canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now,archivedIds.has(conv.id))).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now,archivedIds,archivesLoaded]);
   const reviewCount=reviewIds.size;
   useEffect(()=>{
-    if(!stageReady||stageError||!archivesLoaded||!user?.id||!accountId||reviewIds.size===0||document.visibilityState!=="visible")return;
+    if(paused||!stageReady||stageError||!archivesLoaded||!user?.id||!accountId||reviewIds.size===0||document.visibilityState!=="visible")return;
     const key="wacrm:stage-review-notice:"+accountId+":"+user.id;
     let last=reviewNoticeAt.current;
     try{last=Math.max(last,Number(localStorage.getItem(key))||0);}catch{}
@@ -348,7 +355,7 @@ export function ConversationList({
     reviewNoticeAt.current=now;
     try{localStorage.setItem(key,String(now));}catch{}
     setReviewSummaryOpen(true);
-  },[stageReady,stageError,archivesLoaded,user?.id,accountId,reviewIds.size,now]);
+  },[stageReady,stageError,archivesLoaded,user?.id,accountId,reviewIds.size,now,paused]);
   function showReviewList(){
     setShowArchives(false);setReviewOnly(true);setStageFilter("all");setAssigneeFilter("all");
     setSearch("");setSelectedTagIds([]);setSelectedCompany(null);setReviewSummaryOpen(false);
