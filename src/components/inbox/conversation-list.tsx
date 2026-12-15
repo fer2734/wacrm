@@ -10,7 +10,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { fetchAllInChunks, fetchAllPages } from "@/lib/supabase/paged-query";
-import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
 import { matchesSalesFilters } from "@/lib/inbox/sales-filters";
 import {
   CONVERSATION_SELECT,
@@ -277,37 +276,29 @@ export function ConversationList({
     (async () => {
       if (!accountId || !user?.id || !accountRole) return;
       try {
-        const key=inboxCacheKey("general-list-v2",accountId,user.id,accountRole),generation=cacheGeneration();
-        const catalogPromise=loadStageCatalog(accountId,user.id).catch(()=>null);
-        const cache=await readInboxCache<ListSnapshot<Conversation>>(key);
-        if(cancelled||generation!==cacheGeneration())return;
-        const manifest:CacheVersion[]=[],fresh:Conversation[]=[],deals:{conversation_id:string;stage_id:string;stage_reviewed_at:string|null}[]=[];
-        for(let offset=0;;offset+=200){
-          const {data,error}=await supabase.rpc("inbox_list_delta",{p_account:accountId,p_known:cache?.versions??{},p_offset:offset,p_limit:200}).abortSignal(controller.signal);
+        // Load the authorized rows directly. The delta RPC used to block the entire
+        // inbox while serializing and hashing every row, even on a warm cache.
+        // Stage labels are loaded separately by the existing realtime stage effect.
+        const rows: Conversation[]=[];
+        const pageSize=500;
+        for(let offset=0;;offset+=pageSize){
+          let query=supabase.from("conversations").select(CONVERSATION_SELECT)
+            .eq("account_id",accountId).order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id")
+            .range(offset,offset+pageSize-1);
+          if(accountRole==="agent")query=query.eq("assigned_agent_id",user.id);
+          const {data,error}=await query.abortSignal(controller.signal);
           if(error)throw error;
-          if(cancelled||generation!==cacheGeneration())return;
-          const page=data as {manifest:CacheVersion[];fresh:Parameters<typeof normalizeConversations>[0];stages:typeof deals};
-          manifest.push(...page.manifest);fresh.push(...normalizeConversations(page.fresh));deals.push(...page.stages);
-          if(page.manifest.length<200)break;
+          if(cancelled)return;
+          rows.push(...normalizeConversations(data??[]));
+          if(!data||data.length<pageSize)break;
         }
-        const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.id);
-        // Only render rows after the server has confirmed membership; stage metadata must not block the list.
-        onConversationsLoadedRef.current(snapshot.rows);
+        if(cancelled)return;
+        onConversationsLoadedRef.current(rows);
         setLoading(false);
-        if(!cache||fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
-        const stages=await catalogPromise;
-        if(cancelled||generation!==cacheGeneration())return;
-        if(stages){
-          const byId=new Map(stages.map(stage=>[stage.id,stage])),next:Record<string,SalesStageLabel>={};
-          for(const deal of deals){const stage=byId.get(deal.stage_id);if(stage)next[deal.conversation_id]={...stage,reviewedAt:deal.stage_reviewed_at};}
-          seededStages.current=accountId+":"+user.id+":"+snapshot.rows.map(r=>r.id).sort().join(",");
-          setSalesStages(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);
-          setStageOptions(previous=>JSON.stringify(previous)===JSON.stringify(stages)?previous:stages);
-          setStageReady(true);setStageError(false);
-        }
       } catch(error) {
         if(cancelled)return;
         console.error("Failed to fetch conversations:",error);
+        toast.error("No se pudieron actualizar las conversaciones. Volvé a intentar.");
       }
       setLoading(false);
     })();
