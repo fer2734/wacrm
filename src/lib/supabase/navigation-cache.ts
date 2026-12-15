@@ -1,4 +1,5 @@
 "use client";
+import {resetSharedLists,setSharedScope,markSharedMutation} from "./shared-list-cache";
 
 // Browser-session cache. Never persist customer payloads to disk or use
 // this cache as a source of authorization. Only reuse successful RLS-checked
@@ -33,9 +34,9 @@ const revisions=new Map<string,number>();
 const MAX_ENTRIES=96,MAX_BYTES=16*1024*1024,MAX_ITEM=2*1024*1024,TTL=120_000;
 let byteCount=0;
 function remove(key:string){const old=entries.get(key);if(old){byteCount-=old.body.byteLength;entries.delete(key);}}
-export function clearNavigationCache(){epoch++;entries.clear();pending.clear();revisions.clear();byteCount=0;}
+export function clearNavigationCache(){epoch++;entries.clear();pending.clear();revisions.clear();byteCount=0;resetSharedLists();}
 export function setNavigationScope(identity:string,connected:boolean){
- if(scope!==identity||live!==connected){clearNavigationCache();scope=identity;live=connected;}
+ if(scope!==identity||live!==connected){clearNavigationCache();scope=identity;live=connected;}setSharedScope(identity,connected);
 }
 export function navigationLive(){return live;}
 export function invalidateNavigationCache(table:string){
@@ -57,7 +58,7 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  const allowed=!!reads[resource]&&(method==="GET"||(method==="POST"&&rpc&&typeof init?.body==="string"));
  if(!allowed){
   const mutates=method!=="GET"&&method!=="HEAD"&&!(rpc&&(nonMutatingRpc.has(path.slice(4))||reads[resource]));
-  if(mutates)invalidateNavigationCache(rpc?"*":path);
+  if(mutates){markSharedMutation(rpc?"*":path);invalidateNavigationCache(rpc?"*":path);}
   const result=await fetch(input,init);
   if(mutates&&result.ok)invalidateNavigationCache(rpc?"*":path);
   return result;

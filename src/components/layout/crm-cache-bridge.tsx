@@ -2,6 +2,7 @@
 import {useEffect} from "react";
 import {useAuth} from "@/hooks/use-auth";
 import {createClient} from "@/lib/supabase/client";
+import {markSharedChange} from "@/lib/supabase/shared-list-cache";
 import {clearNavigationCache,invalidateNavigationCache,setNavigationScope} from "@/lib/supabase/navigation-cache";
 export type CRMChange={table:string;structural?:boolean;op?:string;rowId?:string;chatId?:string;linkedNumber?:string;messageId?:string;revoked?:boolean};
 export const CRM_CHANGE="wacrm:cache-change";
@@ -19,6 +20,7 @@ export function CRMCacheBridge(){
   const change=(raw:unknown)=>{
    if(disposed||!raw||typeof raw!=="object")return;
    const c=raw as CRMChange;if(typeof c.table!=="string")return;
+   markSharedChange(c);
    invalidateNavigationCache(c.revoked||c.table==="profiles"?"*":c.table==="conversation_row"?"conversations":c.table==="agenda_row"?"advisor_tasks":c.table);
    queue(c);
   };

@@ -19,6 +19,7 @@ import {NoteContent,formatNote} from "@/components/inbox/note-content";
 import {useContactActivity,mostRecent} from "@/lib/inbox/contact-activity";
 import {cacheGeneration} from "@/lib/inbox/persistent-cache";
 import {navigationLive} from "@/lib/supabase/navigation-cache";
+import {readSharedList} from "@/lib/supabase/shared-list-cache";
 import {TaskEditor} from "@/components/agenda/task-editor";
 
 type Chat={bot_state?:{status:string;vars?:Record<string,unknown>;reason?:string}|null;chat_id:string;name:string;phone:string|null;alias:string|null;labels:{id:string;name:string;color:string|null}[];wa_note:string|null;wa_note_created_at?:string|null;wa_note_modified_at?:string|null;local_note:string|null;stage:string;stage_confirmed:boolean;stage_reviewed_at:string;archived:boolean;unread_count:number;last_message:string|null;last_message_at:string|null};
@@ -184,17 +185,14 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
   if(r.ok){setStatus(s);if(s.pairPhone)setPhone(p=>p||s.pairPhone||"");if(s.status==="connected"){if(lastStatus.current!=="connected")setLinkOpen(false);if(s.phone&&linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}}lastStatus.current=s.status||"";}else setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified",error:s.error}));
  }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified",error:"No se pudo comprobar el estado. La sesión no se ha cerrado."}));}finally{polling.current=false;}},[inbox.id,onLinked]);
  const loadChats=useCallback(async()=>{if(!accountId||!user?.id||!linked||chatLoadingRef.current)return;chatLoadingRef.current=true;const generation=cacheGeneration();try{
- const all:Chat[]=[];const size=500;
- for(let offset=0;;offset+=size){
-  const {data,error}=await db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,wa_note_created_at,wa_note_modified_at,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at,bot_state").match(scope).order("last_message_at",{ascending:false,nullsFirst:false}).order("chat_id").range(offset,offset+size-1);
-  if(error)throw error;
-  if(generation!==cacheGeneration()||linkedRef.current!==linked)return;
-  all.push(...((data??[]) as Chat[]));
-  if(!data||data.length<size)break;
- }
+ const authorized=()=>db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,wa_note_created_at,wa_note_modified_at,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at,bot_state").match(scope);
+ const all=await readSharedList<Chat>({table:"private_wa_chats",key:inbox.id+":"+linked,identity:accountId+":"+user.id,linked,id:r=>r.chat_id,sort:(a,b)=>(b.last_message_at||"").localeCompare(a.last_message_at||"")||a.chat_id.localeCompare(b.chat_id),
+ full:async()=>{const result:Chat[]=[];const size=500;for(let offset=0;;offset+=size){const {data,error}=await authorized().order("last_message_at",{ascending:false,nullsFirst:false}).order("chat_id").range(offset,offset+size-1);if(error)throw error;result.push(...((data??[]) as Chat[]));if(!data||data.length<size)break;}return result;},
+ delta:async ids=>{const {data,error}=await authorized().in("chat_id",ids);if(error)throw error;return (data??[]) as Chat[];}
+ });
  if(generation!==cacheGeneration()||linkedRef.current!==linked)return;
  setChats(old=>JSON.stringify(old)===JSON.stringify(all)?old:all);setChatsReady(true);setChatLoadError(false);
- }catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope]);
+ }catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope,inbox.id]);
  const loadCrmMatches=useCallback(async()=>{if(!linked||!accountId||!user?.id||crmMatchesRunning.current)return;crmMatchesRunning.current=true;const ticket=++crmMatchesRequest.current;const scopeKey=accountId+":"+user.id+":"+inbox.id+":"+linked;try{const cache=legacyMatchesCache.current;const canonical=await db.rpc("private_wa_crm_stage_matches",{p_inbox:inbox.id});if(ticket!==crmMatchesRequest.current)return;if(canonical.error||!Array.isArray(canonical.data)){setCrmMatchesReady(false);return;}const update=(legacy:CRMMatch[])=>{const list=[...legacy,...canonical.data] as CRMMatch[];const next=Object.fromEntries(list.map(m=>[m.chat_id,m]));setCrmMatches(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setCrmMatchesReady(true);};update(cache?.scope===scopeKey?cache.rows:[]);if(canManageMembers&&(!cache||cache.scope!==scopeKey||Date.now()-cache.at>120000)){const legacy=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:null});if(ticket===crmMatchesRequest.current&&!legacy.error&&Array.isArray(legacy.data)){const rows=(legacy.data as CRMMatch[]).filter(m=>!m.conversation_id||!m.stage_id);legacyMatchesCache.current={scope:scopeKey,at:Date.now(),rows};update(rows);}}}catch{if(ticket===crmMatchesRequest.current)setCrmMatchesReady(false);}finally{crmMatchesRunning.current=false;}},[db,linked,accountId,user?.id,inbox.id,canManageMembers]);
  const loadCrmDetail=useCallback(async()=>{if(!selected||!linked)return;const id=selected;const {data,error}=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:id});if(!error&&currentChatRef.current===id){const next=(data as CRMMatch[]|null)?.[0]??null;setCrmDetail(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,linked,inbox.id]);
  useEffect(()=>{if(!chatsReady)return;void loadCrmMatches();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmMatches();};const timer=setInterval(refresh,45000);window.addEventListener("wacrm:sales-stage-changed",refresh);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};},[loadCrmMatches,chatsReady]);

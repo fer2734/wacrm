@@ -1,4 +1,5 @@
 "use client";
+import {readSharedList} from "@/lib/supabase/shared-list-cache";
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 const displayPhone = displayLocalPhone;
@@ -279,19 +280,11 @@ export function ConversationList({
         // Load the authorized rows directly. The delta RPC used to block the entire
         // inbox while serializing and hashing every row, even on a warm cache.
         // Stage labels are loaded separately by the existing realtime stage effect.
-        const rows: Conversation[]=[];
-        const pageSize=500;
-        for(let offset=0;;offset+=pageSize){
-          let query=supabase.from("conversations").select(CONVERSATION_SELECT)
-            .eq("account_id",accountId).order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id")
-            .range(offset,offset+pageSize-1);
-          if(accountRole==="agent")query=query.eq("assigned_agent_id",user.id);
-          const {data,error}=await query.abortSignal(controller.signal);
-          if(error)throw error;
-          if(cancelled)return;
-          rows.push(...normalizeConversations(data??[]));
-          if(!data||data.length<pageSize)break;
-        }
+        const authorized=()=>{let q=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId);if(accountRole==="agent")q=q.eq("assigned_agent_id",user.id);return q;};
+        const rows=await readSharedList<Conversation>({table:"conversations",key:"all",identity:accountId+":"+user.id,id:r=>r.id,sort:(a,b)=>(b.inbox_activity_at||"").localeCompare(a.inbox_activity_at||"")||a.id.localeCompare(b.id),signal:controller.signal,
+          full:async()=>{const result:Conversation[]=[];const size=500;for(let offset=0;;offset+=size){const {data,error}=await authorized().order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id").range(offset,offset+size-1).abortSignal(controller.signal);if(error)throw error;result.push(...normalizeConversations(data??[]));if(!data||data.length<size)break;}return result;},
+          delta:async ids=>{const {data,error}=await authorized().in("id",ids).abortSignal(controller.signal);if(error)throw error;return normalizeConversations(data??[]);}
+        });
         if(cancelled)return;
         onConversationsLoadedRef.current(rows);
         setLoading(false);

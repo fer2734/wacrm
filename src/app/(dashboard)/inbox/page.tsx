@@ -476,6 +476,7 @@ function InboxPageInner() {
       const c=(event as CustomEvent).detail;
       if(c?.table==="*"||c?.table==="profiles"){setResyncToken(n=>n+1);return;}
       if(c?.table!=="conversation_row"||typeof c.rowId!=="string")return;
+      if(!c.structural&&isConnected)return;
       const id=c.rowId,version=(versions.get(id)??0)+1;versions.set(id,version);
       const remove=()=>{setConversations(prev=>prev.filter(row=>row.id!==id));if(activeConversation?.id===id){setActiveConversation(null);setActiveContact(null);setMessages([]);}};
       if(c.revoked||c.op==="DELETE"){remove();return;}
@@ -492,7 +493,7 @@ function InboxPageInner() {
     };
     window.addEventListener("wacrm:cache-change",changed);
     return()=>{disposed=true;window.removeEventListener("wacrm:cache-change",changed);};
-  },[activeConversation?.id,isAgent,user?.id]);
+  },[activeConversation?.id,isAgent,user?.id,isConnected]);
   const handleManualRefresh = useCallback(() => {
     clearNavigationCache();
     setResyncToken((n) => n + 1);
