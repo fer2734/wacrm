@@ -222,7 +222,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},20000);return()=>clearInterval(id);},[loadNotes]);
  useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%12===0))void fetchMessages();},5000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
  useEffect(()=>{
- let disposed=false;const versions=new Map<string,number>();let retry:ReturnType<typeof setTimeout>|undefined;
+ let disposed=false;const versions=new Map<string,number>();let retry:ReturnType<typeof setTimeout>|undefined,messageRetry:ReturnType<typeof setTimeout>|undefined;
  const changed=(event:Event)=>{
   const c=(event as CustomEvent).detail,t=c?.table;
   if(c?.linkedNumber&&c.linkedNumber!==linked)return;
@@ -238,13 +238,31 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
     setChats(prev=>{const next=prev.filter(row=>row.chat_id!==id);if(data)next.push(data as Chat);return next.sort((a,b)=>(b.last_message_at||"").localeCompare(a.last_message_at||"")||a.chat_id.localeCompare(b.chat_id));});
    }catch{if(!disposed){if(retry)clearTimeout(retry);retry=setTimeout(()=>void loadChats(),1000);}}})();
   }
-  if(t==="private_wa_messages"&&(!c.chatId||c.chatId===currentChatRef.current))void loadMessages();
-  if(t==="private_wa_notes"&&(!c.chatId||c.chatId===currentChatRef.current))void loadNotes();
+  if(t==="private_wa_messages"&&(!c.chatId||c.chatId===currentChatRef.current)){
+   if(!c.messageId||!c.chatId||messageLoadingRef.current){if(messageRetry)clearTimeout(messageRetry);messageRetry=setTimeout(()=>void loadMessages(),700);}
+   else{
+    const chat=String(c.chatId),id=String(c.messageId),key="message:"+id,v=(versions.get(key)??0)+1;versions.set(key,v);
+    if(c.op==="DELETE"){setMessages(old=>old.filter(row=>row.message_id!==id));}
+    else void(async()=>{try{
+     const {data,error}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:chat}).eq("message_id",id).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).maybeSingle();
+     if(disposed||versions.get(key)!==v||currentChatRef.current!==chat||linkedRef.current!==linked)return;
+     if(error)throw error;
+     setMessages(old=>{const next=old.filter(row=>row.message_id!==id);if(data)next.push(data as Msg);return next.sort((a,b)=>a.sent_at.localeCompare(b.sent_at)||a.message_id.localeCompare(b.message_id)).slice(-limit);});
+    }catch{if(!disposed&&currentChatRef.current===chat)void loadMessages();}})();
+   }
+  }
+  if(t==="private_wa_notes"&&(!c.chatId||c.chatId===currentChatRef.current)){
+   if(!c.rowId||!c.chatId)void loadNotes();
+   else{const chat=String(c.chatId),id=String(c.rowId),key="note:"+id,v=(versions.get(key)??0)+1;versions.set(key,v);
+    if(c.op==="DELETE")setPrivateNotes(old=>old.filter(row=>row.id!==id));
+    else void(async()=>{try{const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:chat}).eq("id",id).maybeSingle();if(disposed||versions.get(key)!==v||currentChatRef.current!==chat||linkedRef.current!==linked)return;if(error)throw error;setPrivateNotes(old=>{const next=old.filter(row=>row.id!==id);if(data)next.push(data as PrivateNote);return next.sort((a,b)=>b.created_at.localeCompare(a.created_at));});}catch{if(!disposed&&currentChatRef.current===chat)void loadNotes();}})();
+   }
+  }
   if(["contacts","conversations","deals","contact_stage_history"].includes(t))void loadCrmMatches();
  };
  window.addEventListener("wacrm:cache-change",changed);
- return()=>{disposed=true;if(retry)clearTimeout(retry);window.removeEventListener("wacrm:cache-change",changed);};
- },[db,scope,linked,chatsReady,loadChats,loadMessages,loadNotes,loadCrmMatches]);
+ return()=>{disposed=true;if(retry)clearTimeout(retry);if(messageRetry)clearTimeout(messageRetry);window.removeEventListener("wacrm:cache-change",changed);};
+ },[db,scope,linked,chatsReady,limit,loadChats,loadMessages,loadNotes,loadCrmMatches]);
  useEffect(()=>{setSelected("");setMessages([]);setChats([]);setChatsReady(false);setCrmMatches({});setCrmMatchesReady(false);},[linked]);
  useEffect(()=>{const onBack=()=>{setSelected("");setMessages([]);};window.addEventListener("popstate",onBack);return()=>window.removeEventListener("popstate",onBack);},[]);
  useEffect(()=>{if(!selected&&listScroll.current)listScroll.current.scrollTop=listTop.current;},[selected]);

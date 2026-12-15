@@ -1,5 +1,5 @@
 "use client";
-import {clearNavigationCache} from "@/lib/supabase/navigation-cache";
+import {clearNavigationCache,invalidateNavigationCache} from "@/lib/supabase/navigation-cache";
 
 import { Suspense, useState, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
@@ -89,7 +89,7 @@ function InboxPageInner() {
   // A reassignment can stop RLS-filtered realtime events for the old agent.
   useEffect(() => {
     if (!isAgent) return;
-    const timer = setInterval(() => {if(document.visibilityState==="visible"){clearNavigationCache();setResyncToken((n) => n + 1);}}, 120000);
+    const timer = setInterval(() => {if(document.visibilityState==="visible"){invalidateNavigationCache("conversations");invalidateNavigationCache("messages");setResyncToken((n) => n + 1);}}, 120000);
     return () => clearInterval(timer);
   }, [isAgent]);
 

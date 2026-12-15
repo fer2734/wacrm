@@ -7,7 +7,7 @@ import {clearNavigationCache,invalidateNavigationCache,setNavigationScope} from 
 export type CRMChange={table:string;structural?:boolean;op?:string;rowId?:string;chatId?:string;linkedNumber?:string;messageId?:string;revoked?:boolean};
 export const CRM_CHANGE="wacrm:cache-change";
 export function CRMCacheBridge(){
- const {accountId,accountRole,user}=useAuth();
+ const {accountId,accountRole,user,refreshProfile}=useAuth();
  const uid=user?.id;
  useEffect(()=>{
   if(!accountId||!accountRole||!uid){setNavigationScope("",false);return;}
@@ -21,6 +21,7 @@ export function CRMCacheBridge(){
    if(disposed||!raw||typeof raw!=="object")return;
    const c=raw as CRMChange;if(typeof c.table!=="string")return;
    markSharedChange(c);
+   if(c.table==="profiles")void refreshProfile();
    invalidateNavigationCache(c.revoked||c.table==="profiles"?"*":c.table==="conversation_row"?"conversations":c.table==="agenda_row"?"advisor_tasks":c.table);
    queue(c);
   };
@@ -40,6 +41,6 @@ export function CRMCacheBridge(){
   const online=()=>{clearNavigationCache();setNavigationScope(identity,connected.every(Boolean));queue({table:"*",structural:true});};
   document.addEventListener("visibilitychange",visibility);window.addEventListener("offline",offline);window.addEventListener("online",online);
   return()=>{disposed=true;if(timer)clearTimeout(timer);queued.clear();setNavigationScope("",false);document.removeEventListener("visibilitychange",visibility);window.removeEventListener("offline",offline);window.removeEventListener("online",online);for(const ch of channels)void db.removeChannel(ch);};
- },[accountId,accountRole,uid]);
+ },[accountId,accountRole,uid,refreshProfile]);
  return null;
 }
