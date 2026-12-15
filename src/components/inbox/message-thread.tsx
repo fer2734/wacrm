@@ -12,7 +12,6 @@ import { TaskEditor } from "@/components/agenda/task-editor";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
-import {cacheGeneration,inboxCacheKey,readInboxCache,writeInboxCache,reconcileCacheRows,type ListSnapshot,type CacheVersion} from "@/lib/inbox/persistent-cache";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
@@ -202,6 +201,9 @@ export function MessageThread({
   const [nameSaving,setNameSaving]=useState(false);
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
+  const [loadedThread,setLoadedThread]=useState<string|null>(null);
+  const [failedThread,setFailedThread]=useState<string|null>(null);
+  const [retryThread,setRetryThread]=useState(0);
   const [threadNotes,setThreadNotes]=useState<ContactNote[]>([]);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   useEffect(()=>setSummaryExpanded(false),[conversation?.id]);
@@ -308,16 +310,10 @@ export function MessageThread({
 
   // 24-hour session timer
   const sessionInfo = useMemo(() => {
-    if (!messages.length) return { expired: true, remaining: tTimer("noCustomerMessages") };
-
-    // Find last customer message
-    const lastCustomerMsg = [...messages]
-      .reverse()
-      .find((m) => m.sender_type === "customer");
-
-    if (!lastCustomerMsg) return { expired: true, remaining: tTimer("noCustomerMessages") };
-
-    const hoursSince = differenceInHours(new Date(), new Date(lastCustomerMsg.created_at));
+    const lastCustomerMsg = [...messages].reverse().find((m) => m.sender_type === "customer" && m.conversation_id===conversation?.id);
+    const inbound=Math.max(Date.parse(lastCustomerMsg?.created_at??"")||0,Date.parse(conversation?.last_inbound_at??"")||0);
+    if(!inbound)return {expired:true,remaining:loadedThread===conversation?.id?tTimer("noCustomerMessages"):"Verificando sesión…"};
+    const hoursSince = differenceInHours(new Date(), new Date(inbound));
     const expired = hoursSince >= 24;
 
     if (expired) {
@@ -331,7 +327,7 @@ export function MessageThread({
         : tTimer("xmRemaining", { minutes: Math.floor(hoursLeft * 60) });
 
     return { expired, remaining };
-  }, [messages, tTimer]);
+  }, [messages, tTimer, conversation?.id, conversation?.last_inbound_at, loadedThread]);
 
   // Store latest callback in a ref so fetchMessages doesn't need to
   // depend on `onMessagesLoaded` — otherwise parent re-renders cause
@@ -376,23 +372,33 @@ export function MessageThread({
 
     (async () => {
       if (fetchedConversationRef.current !== conversationId) setLoading(true);
-
-      const generation=cacheGeneration(),key=inboxCacheKey("general-messages",accountId,user.id,accountRole,conversationId);
+      setFailedThread(null);
       try{
-        const cache=await readInboxCache<ListSnapshot<Message>>(key);
-        if(cancelled||generation!==cacheGeneration())return;
-        const {data,error}=await supabase.rpc("inbox_message_delta",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE,p_known:cache?.versions??{}}).abortSignal(controller.signal);
-        if(error)throw error;
-        if(cancelled||generation!==cacheGeneration())return;
-        const page=data as {authorized:boolean;manifest:CacheVersion[];fresh:Message[]};
-        if(!page.authorized){void writeInboxCache(key,{rows:[],versions:{}},generation);onBack?.();onRefresh?.();return;}
-        const snapshot=reconcileCacheRows(page.manifest,cache,page.fresh,r=>r.id),newestPage=snapshot.rows.slice().reverse();
-        if(fetchedConversationRef.current!==conversationId)setOlderPages({conversationId,hasOlder:newestPage.length===MESSAGE_PAGE_SIZE});
-        fetchedConversationRef.current=conversationId;
-        onMessagesLoadedRef.current(newestPage,conversationId);
-        if(!cache||page.fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
-      }catch(error){if(!cancelled)console.error("Failed to fetch messages:",error);}
-      finally{if(!cancelled)setLoading(false);}
+        for(let attempt=0;attempt<2&&!cancelled;attempt++){
+          const request=new AbortController();
+          const cancel=()=>request.abort();
+          controller.signal.addEventListener("abort",cancel,{once:true});
+          const timeout=setTimeout(cancel,8000);
+          try{
+            const {data,error}=await supabase.from("messages").select("*")
+              .eq("conversation_id",conversationId)
+              .order("created_at",{ascending:false}).order("id",{ascending:false})
+              .limit(MESSAGE_PAGE_SIZE).abortSignal(request.signal);
+            if(cancelled)return;
+            if(error)throw error;
+            const newestPage=((data??[]) as Message[]).slice().reverse();
+            if(fetchedConversationRef.current!==conversationId)setOlderPages({conversationId,hasOlder:newestPage.length===MESSAGE_PAGE_SIZE});
+            fetchedConversationRef.current=conversationId;
+            setLoadedThread(conversationId);
+            onMessagesLoadedRef.current(newestPage,conversationId);
+            return;
+          }catch(error){
+            if(cancelled)return;
+            if(attempt===1){console.error("Failed to fetch messages:",error);setFailedThread(conversationId);}
+            else await new Promise<void>(resolve=>setTimeout(resolve,350));
+          }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",cancel);}
+        }
+      }finally{if(!cancelled)setLoading(false);}
     })();
 
     return () => {
@@ -403,7 +409,7 @@ export function MessageThread({
     // the realtime channel reconnects or the tab regains focus —
     // realtime is best-effort and any message events sent while the WS
     // was disconnected or throttled are otherwise lost.
-  }, [conversationId, resyncToken,accountId,user?.id,accountRole]);
+  }, [conversationId, resyncToken,accountId,user?.id,accountRole,retryThread]);
 
   const loadOlderMessages = useCallback(async () => {
     const oldest = messages.find((m) => !isTempMessage(m));
@@ -1195,7 +1201,12 @@ export function MessageThread({
       {/* Messages Area */}
       <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-3 sm:py-1.5">
         <SharedPrivateHistory key={conversation.id} conversationId={conversation.id} />
-        {loading && messages.length === 0 ? (
+        {failedThread===conversationId && messages.length===0 ? (
+          <div role="alert" className="flex flex-col items-center gap-2 py-12 text-sm text-muted-foreground">
+            <p>No se pudieron cargar los mensajes.</p>
+            <Button size="sm" variant="outline" onClick={()=>setRetryThread(n=>n+1)}>Reintentar</Button>
+          </div>
+        ) : (loading || loadedThread!==conversationId) && messages.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
@@ -1300,7 +1311,7 @@ export function MessageThread({
       />
 
       {/* Messaging from CRM is disabled for this personal-number workflow. */}
-      {USE_PERSONAL_WHATSAPP_ONLY ? <div className="z-20 flex shrink-0 items-center justify-center gap-2 border-t border-border bg-card px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] text-center sm:px-3 sm:py-2"><p className="hidden text-xs text-muted-foreground sm:block">Respondé desde tu WhatsApp y guardá las novedades en las notas.</p>{phoneNumber && <a href={`https://wa.me/${phoneNumber.replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="inline-flex min-h-10 w-full items-center justify-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground sm:w-auto sm:text-sm">Abrir en mi WhatsApp</a>}</div> : <MessageComposer
+      {USE_PERSONAL_WHATSAPP_ONLY ? <div className="z-20 flex shrink-0 items-center justify-center gap-2 border-t border-border bg-card px-2 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] text-center sm:px-3 sm:py-2"><p className="hidden text-xs text-muted-foreground sm:block">Respondé desde tu WhatsApp y guardá las novedades en las notas.</p>{phoneNumber && <a href={`https://wa.me/${phoneNumber.replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="inline-flex min-h-10 w-full items-center justify-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground sm:w-auto sm:text-sm">Abrir en mi WhatsApp</a>}</div> : (!conversation.last_inbound_at && loadedThread!==conversationId && !messages.some(m=>m.conversation_id===conversationId&&m.sender_type==="customer")) ? <div className="shrink-0 border-t border-border bg-card p-3 text-center text-xs text-muted-foreground">{failedThread===conversationId?"No se pudo verificar la sesión. Reintentá la carga del chat.":"Verificando sesión de WhatsApp…"}</div> : <MessageComposer
         key={conversation.id}
         conversationId={conversation.id}
         onAddAudioNote={async file=>{if(!user||!accountId)return false;if(file.size>16*1024*1024){toast.error("El audio supera 16 MB");return false;}const client=createClient();const ext=(file.name.split(".").pop()||"ogg").replace(/[^a-z0-9]/gi,"");const path=`account-${accountId}/${contact.id}/${crypto.randomUUID()}.${ext}`;try{const {error}=await client.storage.from("private-note-audio").upload(path,file,{contentType:file.type.split(";")[0]});if(error)throw error;const {error:noteError}=await client.from("contact_notes").insert({contact_id:contact.id,user_id:user.id,account_id:accountId,note_text:"audio-note:"+path});if(noteError){await client.storage.from("private-note-audio").remove([path]);throw noteError;}window.dispatchEvent(new Event("wacrm:contact-notes-changed"));toast.success("Audio guardado");return true;}catch{toast.error("No se pudo guardar el audio");return false;}}}

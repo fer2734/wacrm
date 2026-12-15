@@ -25,6 +25,7 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
  const [loading,setLoading]=useState(true);
  const [saving,setSaving]=useState(false);
  const [failed,setFailed]=useState(false);
+ const [retry,setRetry]=useState(0);
  const load=useCallback(async()=>{
   if(!accountId||!user?.id)throw Error("No session");
   const [catalog,dealResult,archiveResult]=await Promise.all([
@@ -35,18 +36,19 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
   return {catalog,dealResult,archiveResult};
  },[supabase,conversationId,accountId,user?.id]);
  useEffect(()=>{
-  let cancelled=false;let request=0;
-  const sync=async()=>{
+  let cancelled=false;let request=0;let retryTimer:ReturnType<typeof setTimeout>|undefined;
+  const sync=async(attempt=0)=>{
+   if(retryTimer)clearTimeout(retryTimer);
    const ticket=++request;
    try {
     const {catalog,dealResult,archiveResult}=await load();
     if(cancelled||ticket!==request)return;
     setArchiveState(archiveResult.error?null:{id:conversationId,archived:!!archiveResult.data?.length});
-    if(dealResult.error){setFailed(true);return;}
+    if(dealResult.error)throw dealResult.error;
     const deal=dealResult.data?.[0];
     setStages(catalog.filter(s=>s.pipeline_id===deal?.pipeline_id));
     setStageId(deal?.stage_id??"");setReviewedAt(deal?.stage_reviewed_at??null);setFailed(false);setNow(Date.now());
-   }catch{if(!cancelled&&ticket===request)setFailed(true);}
+   }catch{if(!cancelled&&ticket===request){if(attempt===0){retryTimer=setTimeout(()=>void sync(1),500);}else setFailed(true);}}
    finally{if(!cancelled&&ticket===request)setLoading(false);}
   };
   const refresh=()=>{if(document.visibilityState==="visible")void sync();};
@@ -60,8 +62,8 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
   document.addEventListener("visibilitychange",refresh);
   window.addEventListener("wacrm:sales-stage-changed",refresh);
   window.addEventListener("wacrm:conversation-archive-changed",refresh);
-  return()=>{cancelled=true;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("wacrm:conversation-archive-changed",refresh);if(channel)void supabase.removeChannel(channel);};
- },[load,supabase,conversationId,instanceId,reviewEnabled]);
+  return()=>{cancelled=true;if(retryTimer)clearTimeout(retryTimer);clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("wacrm:conversation-archive-changed",refresh);if(channel)void supabase.removeChannel(channel);};
+ },[load,supabase,conversationId,instanceId,reviewEnabled,retry]);
  const due=reviewEnabled&&canEdit&&archiveState?.id===conversationId&&!archiveState.archived&&needsStageReview(stages.find(s=>s.id===stageId)?.name,reviewedAt,now);
  async function changeStage(next:string){
   if(!next||saving||!canEdit)return;
@@ -86,6 +88,6 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
    {due&&<button type="button" disabled={loading||saving||failed||!stageId} onClick={()=>void changeStage(stageId)} className="crm-compact-action inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground disabled:opacity-50" aria-label="Confirmar estado actual: 72 horas sin actualizar" title="72 h sin actualizar · Confirmar estado actual o elegir otra etapa"><span aria-hidden="true" className="crm-review-heartbeat size-2 rounded-full bg-amber-400"/>Confirmar</button>}
   </div>
   {reviewEnabled&&<CommercialObjections key={conversationId} conversationId={conversationId} compact/>}
-  {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")}</p>}
+  {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")} <button type="button" className="underline text-primary" onClick={()=>{setFailed(false);setLoading(true);setRetry(n=>n+1);}}>Reintentar</button></p>}
  </div>;
 }
