@@ -186,8 +186,8 @@ async function syncNow(s,backfill=false){
    await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
    if(!backfill&&(chat.unreadCount>0||s.recover||fresh.some(m=>human(m)&&!m.fromMe))){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
-  if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();await refreshCustomerNotes(s,chats);}
- }catch{ s.syncError=true;s.recover=true;console.error('[private-wa] sync failed',s.inbox); }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
+  if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();await refreshCustomerNotes(s,chats);s.syncFailures=0;s.syncRetryAt=0;}
+ }catch{ s.syncError=true;s.recover=true;s.syncFailures=(s.syncFailures||0)+1;s.syncRetryAt=Date.now()+Math.min(300000,15000*2**Math.min(s.syncFailures,5));console.error('[private-wa] sync failed',s.inbox); }finally{s.syncing=false;if(s.backfillRequested&&!s.closed){s.backfillRequested=false;void sync(s,true);}}
 }
 const bot=createPrivateBot({callback,write,idOf});
 async function queueRecovery(s,chat,m){
@@ -409,17 +409,17 @@ async function checkHealth(s){
  }finally{clearTimeout(timer);s.healthPending=false;}
 }
 async function sendHealth(s){
- if(s.closed||s.telemetryPending||!s.expectedPhone)return;
+ if(s.closed||s.telemetryPending||!s.expectedPhone||Date.now()<(s.telemetryRetryAt||0))return;
  s.telemetryPending=true;
  try{
   const state=s.requiresLink?'requires_link':s.status==='connected'&&!s.healthFailures&&Date.now()-Date.parse(s.lastHealthAt||0)<45000?'connected':'reconnecting';
-  await callback({...s,phone:s.expectedPhone},{action:'health',state,lastSyncAt:s.lastSyncAt||null,lastBotTickAt:s.lastBotTickAt||null,diagnostic:s.failureKind||null});
- }catch(e){console.warn('[private-wa] health telemetry unavailable',s.inbox);}
+  await callback({...s,phone:s.expectedPhone},{action:'health',state,lastSyncAt:s.lastSyncAt||null,lastBotTickAt:s.lastBotTickAt||null,diagnostic:s.failureKind||null});s.telemetryFailures=0;s.telemetryRetryAt=0;
+ }catch(e){s.telemetryFailures=(s.telemetryFailures||0)+1;s.telemetryRetryAt=Date.now()+Math.min(120000,15000*2**Math.min(s.telemetryFailures,3));console.warn('[private-wa] health telemetry unavailable',s.inbox);}
  finally{s.telemetryPending=false;}
 }
 setInterval(()=>{for(const s of sessions.values())void sendHealth(s);},30000).unref();
 // Live message_create events remain immediate; periodic reconciliation is a safety net.
-setInterval(()=>{for(const s of sessions.values())if(s.recover||s.syncError||Date.now()-Date.parse(s.lastSyncAt||0)>=300000)void sync(s);},60000).unref();
+setInterval(()=>{for(const s of sessions.values())if(Date.now()>=(s.syncRetryAt||0)&&(s.recover||s.syncError||Date.now()-Date.parse(s.lastSyncAt||0)>=300000))void sync(s);},60000).unref();
 setInterval(()=>{supervisorAt=Date.now();for(const s of sessions.values()){
  if(s.closed)continue;
  if(s.reconnecting&&Date.now()-(s.reconnectAt||Date.now())>45000){console.error('[private-wa] stuck reconnect; restarting worker',s.inbox);process.exit(1);}
@@ -432,7 +432,7 @@ let shuttingDown=false;
 async function shutdown(){if(shuttingDown)return;shuttingDown=true;await Promise.allSettled([...sessions.values()].map(s=>stop(s,false)));process.exit(0);}
 process.once('SIGTERM',()=>void shutdown());process.once('SIGINT',()=>void shutdown());
 setInterval(()=>{for(const s of sessions.values()){
- if(s.closed||s.status!=='connected'||s.botTickPending)continue;
+ if(s.closed||s.status!=='connected'||s.botTickPending||Date.now()<(s.botRetryAt||0))continue;
  s.botTickPending=true;
- s.events=s.events.then(async()=>{await bot.tick(s);s.lastBotTickAt=new Date().toISOString();}).catch(()=>{console.error('[private-wa-bot] tick failed',s.inbox);}).finally(()=>{s.botTickPending=false;});
+ s.events=s.events.then(async()=>{await bot.tick(s);s.lastBotTickAt=new Date().toISOString();s.botFailures=0;s.botRetryAt=0;}).catch(()=>{s.botFailures=(s.botFailures||0)+1;s.botRetryAt=Date.now()+Math.min(60000,7500*2**Math.min(s.botFailures,3));console.error('[private-wa-bot] tick failed',s.inbox);}).finally(()=>{s.botTickPending=false;});
 }},15000).unref();

@@ -9,6 +9,6 @@ export function AgendaAlarmListener(){const {user,accountId}=useAuth();
  const poll=async()=>{if(busy||cancelled||document.visibilityState!=='visible')return;busy=true;try{const db=createClient();const {data:{session}}=await db.auth.getSession();if(cancelled||session?.user.id!==user.id)return;const {data,error}=await db.rpc('claim_my_agenda_notifications');if(error||cancelled)return;
  if(data?.length)window.dispatchEvent(new Event('wacrm-agenda-changed'));
  }finally{busy=false}};
- void poll();const interval=window.setInterval(()=>void poll(),15000);window.addEventListener('focus',poll);
+ void poll();const interval=window.setInterval(()=>void poll(),30000);window.addEventListener('focus',poll);
  return()=>{cancelled=true;window.clearInterval(interval);window.removeEventListener('focus',poll)};
- },[user,accountId]);return null;}
+ },[user?.id,accountId]);return null;}

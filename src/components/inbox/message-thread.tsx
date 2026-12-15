@@ -372,6 +372,7 @@ export function MessageThread({
 
     const supabase = createClient();
     let cancelled = false;
+    const controller = new AbortController();
 
     (async () => {
       if (fetchedConversationRef.current !== conversationId) setLoading(true);
@@ -380,7 +381,7 @@ export function MessageThread({
       try{
         const cache=await readInboxCache<ListSnapshot<Message>>(key);
         if(cancelled||generation!==cacheGeneration())return;
-        const {data,error}=await supabase.rpc("inbox_message_delta",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE,p_known:cache?.versions??{}});
+        const {data,error}=await supabase.rpc("inbox_message_delta",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE,p_known:cache?.versions??{}}).abortSignal(controller.signal);
         if(error)throw error;
         if(cancelled||generation!==cacheGeneration())return;
         const page=data as {authorized:boolean;manifest:CacheVersion[];fresh:Message[]};
@@ -390,12 +391,13 @@ export function MessageThread({
         fetchedConversationRef.current=conversationId;
         onMessagesLoadedRef.current(newestPage,conversationId);
         if(!cache||page.fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
-      }catch(error){console.error("Failed to fetch messages:",error);}
+      }catch(error){if(!cancelled)console.error("Failed to fetch messages:",error);}
       finally{if(!cancelled)setLoading(false);}
     })();
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus —

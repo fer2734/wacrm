@@ -234,7 +234,7 @@ export function ConversationList({
       }, refresh)
       .subscribe();
     // Also reconcile when the browser misses a realtime event.
-    const timer = window.setInterval(refresh, 30_000);
+    const timer = window.setInterval(refresh, 60_000);
     return () => {
       cancelled = true;
       if (debounce) clearTimeout(debounce);
@@ -272,6 +272,7 @@ export function ConversationList({
   useEffect(() => {
     const supabase = createClient();
     let cancelled = false;
+    const controller = new AbortController();
 
     (async () => {
       if (!accountId || !user?.id || !accountRole) return;
@@ -282,7 +283,7 @@ export function ConversationList({
         if(cancelled||generation!==cacheGeneration())return;
         const manifest:CacheVersion[]=[],fresh:Conversation[]=[],deals:{conversation_id:string;stage_id:string;stage_reviewed_at:string|null}[]=[];
         for(let offset=0;;offset+=200){
-          const {data,error}=await supabase.rpc("inbox_list_delta",{p_account:accountId,p_known:cache?.versions??{},p_offset:offset,p_limit:200});
+          const {data,error}=await supabase.rpc("inbox_list_delta",{p_account:accountId,p_known:cache?.versions??{},p_offset:offset,p_limit:200}).abortSignal(controller.signal);
           if(error)throw error;
           if(cancelled||generation!==cacheGeneration())return;
           const page=data as {manifest:CacheVersion[];fresh:Parameters<typeof normalizeConversations>[0];stages:typeof deals};
@@ -290,6 +291,10 @@ export function ConversationList({
           if(page.manifest.length<200)break;
         }
         const snapshot=reconcileCacheRows(manifest,cache,fresh,r=>r.id);
+        // Only render rows after the server has confirmed membership; stage metadata must not block the list.
+        onConversationsLoadedRef.current(snapshot.rows);
+        setLoading(false);
+        if(!cache||fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
         const stages=await catalogPromise;
         if(cancelled||generation!==cacheGeneration())return;
         if(stages){
@@ -300,8 +305,6 @@ export function ConversationList({
           setStageOptions(previous=>JSON.stringify(previous)===JSON.stringify(stages)?previous:stages);
           setStageReady(true);setStageError(false);
         }
-        onConversationsLoadedRef.current(snapshot.rows);
-        if(!cache||fresh.length||snapshot.rows.length!==cache.rows.length)void writeInboxCache(key,snapshot,generation);
       } catch(error) {
         if(cancelled)return;
         console.error("Failed to fetch conversations:",error);
@@ -311,6 +314,7 @@ export function ConversationList({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
