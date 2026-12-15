@@ -3,7 +3,7 @@ import {useEffect} from "react";
 import {useAuth} from "@/hooks/use-auth";
 import {createClient} from "@/lib/supabase/client";
 import {clearNavigationCache,invalidateNavigationCache,setNavigationScope} from "@/lib/supabase/navigation-cache";
-export type CRMChange={table:string;structural?:boolean;op?:string};
+export type CRMChange={table:string;structural?:boolean;op?:string;rowId?:string;chatId?:string;linkedNumber?:string;messageId?:string;revoked?:boolean};
 export const CRM_CHANGE="wacrm:cache-change";
 export function CRMCacheBridge(){
  const {accountId,accountRole,user}=useAuth();
@@ -15,11 +15,11 @@ export function CRMCacheBridge(){
   let timer:ReturnType<typeof setTimeout>|undefined;
   const queued=new Map<string,CRMChange>();
   const flush=()=>{timer=undefined;for(const change of queued.values())window.dispatchEvent(new CustomEvent(CRM_CHANGE,{detail:change}));queued.clear();};
-  const queue=(change:CRMChange)=>{const old=queued.get(change.table);queued.set(change.table,{...change,structural:change.structural||old?.structural});if(!timer)timer=setTimeout(flush,300);};
+  const queue=(change:CRMChange)=>{const key=[change.table,change.linkedNumber??"",change.rowId??change.chatId??"",change.messageId??""].join(":");const old=queued.get(key);queued.set(key,{...change,structural:change.structural||old?.structural});if(!timer)timer=setTimeout(flush,300);};
   const change=(raw:unknown)=>{
    if(disposed||!raw||typeof raw!=="object")return;
    const c=raw as CRMChange;if(typeof c.table!=="string")return;
-   invalidateNavigationCache(c.structural?"*":c.table);
+   invalidateNavigationCache(c.revoked||c.table==="profiles"?"*":c.table==="conversation_row"?"conversations":c.table==="agenda_row"?"advisor_tasks":c.table);
    queue(c);
   };
   const status=(i:number,state:string)=>{

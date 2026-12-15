@@ -18,6 +18,7 @@ import {useListAgenda,agendaPhone} from "@/lib/agenda/use-list-agenda";
 import {NoteContent,formatNote} from "@/components/inbox/note-content";
 import {useContactActivity,mostRecent} from "@/lib/inbox/contact-activity";
 import {cacheGeneration} from "@/lib/inbox/persistent-cache";
+import {navigationLive} from "@/lib/supabase/navigation-cache";
 import {TaskEditor} from "@/components/agenda/task-editor";
 
 type Chat={bot_state?:{status:string;vars?:Record<string,unknown>;reason?:string}|null;chat_id:string;name:string;phone:string|null;alias:string|null;labels:{id:string;name:string;color:string|null}[];wa_note:string|null;wa_note_created_at?:string|null;wa_note_modified_at?:string|null;local_note:string|null;stage:string;stage_confirmed:boolean;stage_reviewed_at:string;archived:boolean;unread_count:number;last_message:string|null;last_message_at:string|null};
@@ -218,11 +219,34 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
   if(currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
  }catch{if(currentChatRef.current===selected)setMessageLoadError(true);}finally{messageLoadingRef.current=false;}},[db,selected,linked,accountId,user?.id,scope,limit]);
  useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus]);
- useEffect(()=>{void loadChats();const id=setInterval(()=>{if(document.visibilityState==="visible"){void loadChats();setNow(Date.now());}},15000);return()=>clearInterval(id);},[loadChats]);
+ useEffect(()=>{void loadChats();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"){setNow(Date.now());if(!navigationLive()||++tick%8===0)void loadChats();}},15000);return()=>clearInterval(id);},[loadChats]);
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);
  useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},20000);return()=>clearInterval(id);},[loadNotes]);
- useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();const id=setInterval(()=>{if(document.visibilityState==="visible")void fetchMessages();},5000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
- useEffect(()=>{const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(t==="*"||t==="private_wa_chats"||t==="private_wa_inboxes")void loadChats();if(t==="*"||t==="private_wa_messages")void loadMessages();if(t==="*"||t==="private_wa_notes")void loadNotes();if(t==="*"||["contacts","conversations","deals","contact_stage_history"].includes(t))void loadCrmMatches();};window.addEventListener("wacrm:cache-change",changed);return()=>window.removeEventListener("wacrm:cache-change",changed);},[loadChats,loadMessages,loadNotes,loadCrmMatches]);
+ useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%12===0))void fetchMessages();},5000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
+ useEffect(()=>{
+ let disposed=false;const versions=new Map<string,number>();let retry:ReturnType<typeof setTimeout>|undefined;
+ const changed=(event:Event)=>{
+  const c=(event as CustomEvent).detail,t=c?.table;
+  if(c?.linkedNumber&&c.linkedNumber!==linked)return;
+  if(t==="*"||t==="private_wa_inboxes"){void loadChats();void loadMessages();void loadNotes();void loadCrmMatches();return;}
+  if(t==="private_wa_chats"){
+   if(!c.chatId||!chatsReady){void loadChats();return;}
+   const id=String(c.chatId),version=(versions.get(id)??0)+1;versions.set(id,version);
+   if(c.op==="DELETE"){setChats(prev=>prev.filter(row=>row.chat_id!==id));if(currentChatRef.current===id){setSelected("");setMessages([]);}return;}
+   void (async()=>{try{
+    const {data,error}=await db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,wa_note_created_at,wa_note_modified_at,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at,bot_state").match({...scope,chat_id:id}).maybeSingle();
+    if(disposed||versions.get(id)!==version||linkedRef.current!==linked)return;
+    if(error)throw error;
+    setChats(prev=>{const next=prev.filter(row=>row.chat_id!==id);if(data)next.push(data as Chat);return next.sort((a,b)=>(b.last_message_at||"").localeCompare(a.last_message_at||"")||a.chat_id.localeCompare(b.chat_id));});
+   }catch{if(!disposed){if(retry)clearTimeout(retry);retry=setTimeout(()=>void loadChats(),1000);}}})();
+  }
+  if(t==="private_wa_messages"&&(!c.chatId||c.chatId===currentChatRef.current))void loadMessages();
+  if(t==="private_wa_notes"&&(!c.chatId||c.chatId===currentChatRef.current))void loadNotes();
+  if(["contacts","conversations","deals","contact_stage_history"].includes(t))void loadCrmMatches();
+ };
+ window.addEventListener("wacrm:cache-change",changed);
+ return()=>{disposed=true;if(retry)clearTimeout(retry);window.removeEventListener("wacrm:cache-change",changed);};
+ },[db,scope,linked,chatsReady,loadChats,loadMessages,loadNotes,loadCrmMatches]);
  useEffect(()=>{setSelected("");setMessages([]);setChats([]);setChatsReady(false);setCrmMatches({});setCrmMatchesReady(false);},[linked]);
  useEffect(()=>{const onBack=()=>{setSelected("");setMessages([]);};window.addEventListener("popstate",onBack);return()=>window.removeEventListener("popstate",onBack);},[]);
  useEffect(()=>{if(!selected&&listScroll.current)listScroll.current.scrollTop=listTop.current;},[selected]);

@@ -89,7 +89,7 @@ function InboxPageInner() {
   // A reassignment can stop RLS-filtered realtime events for the old agent.
   useEffect(() => {
     if (!isAgent) return;
-    const timer = setInterval(() => {if(document.visibilityState==="visible")setResyncToken((n) => n + 1);}, 30000);
+    const timer = setInterval(() => {if(document.visibilityState==="visible"){clearNavigationCache();setResyncToken((n) => n + 1);}}, 120000);
     return () => clearInterval(timer);
   }, [isAgent]);
 
@@ -469,7 +469,30 @@ function InboxPageInner() {
    * so it goes through the existing dedupe & refetch plumbing — no
    * separate code path to keep in sync.
    */
-  useEffect(()=>{const changed=(event:Event)=>{const c=(event as CustomEvent).detail;if(c?.table==="*"||c?.table==="profiles"||c?.table==="conversations"&&c.structural)setResyncToken(n=>n+1);};window.addEventListener("wacrm:cache-change",changed);return()=>window.removeEventListener("wacrm:cache-change",changed);},[]);
+  useEffect(()=>{
+    let disposed=false;
+    const versions=new Map<string,number>();
+    const changed=(event:Event)=>{
+      const c=(event as CustomEvent).detail;
+      if(c?.table==="*"||c?.table==="profiles"){setResyncToken(n=>n+1);return;}
+      if(c?.table!=="conversation_row"||typeof c.rowId!=="string")return;
+      const id=c.rowId,version=(versions.get(id)??0)+1;versions.set(id,version);
+      const remove=()=>{setConversations(prev=>prev.filter(row=>row.id!==id));if(activeConversation?.id===id){setActiveConversation(null);setActiveContact(null);setMessages([]);}};
+      if(c.revoked||c.op==="DELETE"){remove();return;}
+      void (async()=>{try{
+        const {data,error}=await createClient().from("conversations").select(CONVERSATION_SELECT).eq("id",id).maybeSingle();
+        if(disposed||versions.get(id)!==version)return;
+        if(error){setResyncToken(n=>n+1);return;}
+        if(!data){remove();return;}
+        const row=normalizeConversation(data);
+        if(isAgent&&row.assigned_agent_id!==user?.id){remove();return;}
+        setConversations(prev=>[row,...prev.filter(item=>item.id!==id)]);
+        if(activeConversation?.id===id){setActiveConversation(row);setActiveContact(row.contact??null);}
+      }catch{if(!disposed)setResyncToken(n=>n+1);}})();
+    };
+    window.addEventListener("wacrm:cache-change",changed);
+    return()=>{disposed=true;window.removeEventListener("wacrm:cache-change",changed);};
+  },[activeConversation?.id,isAgent,user?.id]);
   const handleManualRefresh = useCallback(() => {
     clearNavigationCache();
     setResyncToken((n) => n + 1);

@@ -29,17 +29,18 @@ type Pending={promise:Promise<Saved>;resource:string};
 const entries=new Map<string,Saved>();
 const pending=new Map<string,Pending>();
 let scope="",live=false,epoch=0;
-const MAX_ENTRIES=96,MAX_BYTES=16*1024*1024,MAX_ITEM=2*1024*1024,TTL=60_000;
+const revisions=new Map<string,number>();
+const MAX_ENTRIES=96,MAX_BYTES=16*1024*1024,MAX_ITEM=2*1024*1024,TTL=120_000;
 let byteCount=0;
 function remove(key:string){const old=entries.get(key);if(old){byteCount-=old.body.byteLength;entries.delete(key);}}
-export function clearNavigationCache(){epoch++;entries.clear();pending.clear();byteCount=0;}
+export function clearNavigationCache(){epoch++;entries.clear();pending.clear();revisions.clear();byteCount=0;}
 export function setNavigationScope(identity:string,connected:boolean){
  if(scope!==identity||live!==connected){clearNavigationCache();scope=identity;live=connected;}
 }
 export function navigationLive(){return live;}
 export function invalidateNavigationCache(table:string){
  if(table==="profiles"||table==="*"){clearNavigationCache();return;}
- epoch++;
+ for(const [resource,deps] of Object.entries(reads))if(deps.includes(table))revisions.set(resource,(revisions.get(resource)??0)+1);
  for(const [key,value] of entries)if(reads[value.resource]?.includes(table))remove(key);
  for(const [key,value] of pending)if(reads[value.resource]?.includes(table))pending.delete(key);
 }
@@ -73,20 +74,22 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  if(hit)remove(key);
  let work=pending.get(key);
  if(!work){
-  const generation=epoch,identity=scope;
+  const generation=epoch,identity=scope,revision=revisions.get(resource)??0;
   const promise=(async()=>{
    // Independent request lifecycle: unmounting one screen must not abort
    // the same read still needed by another screen. No unlimited network wait.
    const rawResponse=await fetch(input,{...init,signal:AbortSignal.timeout(30000)});
    const body=await rawResponse.arrayBuffer();
    const value:Saved={body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+TTL,resource};
-   if(rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch)add(key,value);
+   if(rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch&&revision===(revisions.get(resource)??0))add(key,value);
    return value;
   })();
   work={resource,promise};pending.set(key,work);
   const item=work;void promise.finally(()=>{if(pending.get(key)===item)pending.delete(key);}).catch(()=>{});
  }
+ const requestScope=scope,requestEpoch=epoch;
  const result=await work.promise;
  cancelled(init?.signal);
+ if(scope!==requestScope||requestEpoch!==epoch)throw new DOMException("Session or permissions changed","AbortError");
  return response(result);
 }
