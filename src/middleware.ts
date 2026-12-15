@@ -2,6 +2,10 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function middleware(request: NextRequest) {
+  const pathname = request.nextUrl.pathname
+  // The internal WhatsApp worker authenticates each POST using its own HMAC.
+  // There is no browser session to refresh on this endpoint.
+  if (pathname === '/api/private-wa/sync' && request.method === 'POST') return NextResponse.next({ request })
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(
@@ -23,7 +27,13 @@ export async function middleware(request: NextRequest) {
     }
   )
 
-  const { data: { user } } = await supabase.auth.getUser()
+  // Verify the signed JWT for client-only operational screens. The database
+  // still applies current account membership and RLS on every data request.
+  // Keep the live Auth lookup for administrative pages, APIs and auth flows.
+  const operationalPage = ['/inbox', '/agenda', '/private-whatsapp', '/chat-interno'].some(path => pathname === path || pathname.startsWith(`${path}/`))
+  const user = operationalPage
+    ? await supabase.auth.getClaims().then(({ data, error }) => !error && typeof data?.claims?.sub === 'string' ? { id: data.claims.sub } : null)
+    : (await supabase.auth.getUser()).data.user
 
   // getUser() transparently refreshes an expired access token, which
   // ROTATES the refresh token and writes the new cookies onto
@@ -43,7 +53,6 @@ export async function middleware(request: NextRequest) {
   }
 
   // Keep the invitation across email confirmation, browser reloads and login.
-  const pathname = request.nextUrl.pathname
   const invitation = pathname.startsWith('/join/')
     ? pathname.split('/')[2]
     : request.nextUrl.searchParams.get('invite')
@@ -121,7 +130,7 @@ export async function middleware(request: NextRequest) {
   // Protected pages - redirect to login if not authenticated
   // Every top-level route under src/app/(dashboard)/ belongs here —
   // middleware.test.ts reads that directory and fails on a missing one.
-  const protectedPaths = ['/mi-panel', '/seguimiento', '/agenda', '/dashboard', '/inbox', '/private-inbox', '/waha-lab', '/contacts', '/pipelines', '/erp', '/broadcasts', '/automations', '/flows', '/agents', '/notifications', '/settings']
+  const protectedPaths = ['/mi-panel', '/seguimiento', '/agenda', '/dashboard', '/inbox', '/private-inbox', '/private-whatsapp', '/chat-interno', '/waha-lab', '/contacts', '/pipelines', '/erp', '/broadcasts', '/automations', '/flows', '/agents', '/notifications', '/settings']
   if (!user && protectedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'

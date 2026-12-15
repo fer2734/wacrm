@@ -33,6 +33,10 @@ vi.mock("@supabase/ssr", () => ({
       // Mirrors real auth-js: an expired access token is transparently
       // refreshed inside getUser(), which rotates the refresh token and
       // pushes the new cookies through setAll() before resolving.
+      getClaims: async () => {
+        if (refreshedCookies.length) opts.cookies.setAll(refreshedCookies);
+        return { data: mockUser ? { claims: { sub: mockUser.id } } : null, error: null };
+      },
       getUser: async () => {
         if (refreshedCookies.length) opts.cookies.setAll(refreshedCookies);
         return { data: { user: mockUser } };
@@ -199,5 +203,19 @@ describe("team onboarding and assigned-agent navigation", () => {
     mockUser = { id: "agent" }; mockRole = "agent";
     const res = await middleware(new NextRequest("https://app.test/api/whatsapp/broadcast", { method: "POST" }));
     expect(res.status).toBe(403);
+  });
+});
+
+
+describe("operational navigation", () => {
+  it("allows a verified operational-page session and preserves refreshed cookies", async () => {
+    mockUser = { id: "user-1" }; refreshedCookies = [ROTATED];
+    const res = await middleware(new NextRequest("https://app.test/inbox"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
+  });
+  it.each(["/private-whatsapp", "/chat-interno"])("requires authentication for %s", async (path) => {
+    const res = await middleware(new NextRequest("https://app.test"+path));
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
   });
 });
