@@ -1,4 +1,5 @@
 "use client";
+import {clearNavigationCache} from "@/lib/supabase/navigation-cache";
 
 import { Suspense, useState, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
@@ -468,7 +469,9 @@ function InboxPageInner() {
    * so it goes through the existing dedupe & refetch plumbing — no
    * separate code path to keep in sync.
    */
+  useEffect(()=>{const changed=(event:Event)=>{const c=(event as CustomEvent).detail;if(c?.table==="*"||c?.table==="profiles"||c?.table==="conversations"&&c.structural)setResyncToken(n=>n+1);};window.addEventListener("wacrm:cache-change",changed);return()=>window.removeEventListener("wacrm:cache-change",changed);},[]);
   const handleManualRefresh = useCallback(() => {
+    clearNavigationCache();
     setResyncToken((n) => n + 1);
   }, []);
 

@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import {clearNavigationCache,setNavigationScope} from "@/lib/supabase/navigation-cache";
 import {clearInboxCache} from "@/lib/inbox/persistent-cache";
 import type { User } from "@supabase/supabase-js";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
@@ -370,7 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       } else {
         if(profileTimer)clearTimeout(profileTimer);
-        if(_event==="SIGNED_OUT")void clearInboxCache();
+        if(_event==="SIGNED_OUT"){setNavigationScope("",false);clearNavigationCache();void clearInboxCache();}
         lastFetchedUserIdRef.current = null;
         setProfile(null);
         setAccount(null);
@@ -389,6 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchProfile]);
 
   const signOut = useCallback(async () => {
+    setNavigationScope("",false);clearNavigationCache();
     try {
       const registration = await navigator.serviceWorker?.getRegistration("/");
       const sub = await registration?.pushManager?.getSubscription();

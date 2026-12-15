@@ -1,0 +1,92 @@
+"use client";
+
+// Browser-session cache. Never persist customer payloads to disk or use
+// this cache as a source of authorization. Only reuse successful RLS-checked
+// reads while both private broadcast subscriptions are connected.
+const reads:Record<string,string[]> = {
+ conversations:["conversations","contacts","contact_tags","tags","conversation_archives"],
+ contacts:["contacts","conversations"], deals:["deals","conversations","contacts","contact_stage_history"],
+ advisor_tasks:["advisor_tasks","conversations"], conversation_archives:["conversation_archives","conversations"],
+ private_wa_inboxes:["private_wa_inboxes","profiles"],
+ private_wa_chats:["private_wa_chats","private_wa_inboxes","profiles"],
+ private_wa_messages:["private_wa_messages","private_wa_inboxes","private_wa_chats","profiles"],
+ private_wa_notes:["private_wa_notes","private_wa_inboxes","profiles"],
+ messages:["messages","conversations"], contact_notes:["contact_notes","conversations","contacts"],
+ contact_stage_history:["contact_stage_history","deals","conversations"],
+ pipeline_stages:["pipeline_stages","deals"],tags:["tags","contact_tags"],
+ rpc_inbox_message_delta:["messages","conversations"],
+ rpc_valle_contact_activity_v2:["messages","conversations","advisor_tasks","private_activity","deals"],
+ rpc_private_wa_crm_stage_matches:["private_wa_chats","private_wa_inboxes","contacts","conversations","deals","contact_stage_history"],
+ rpc_private_wa_crm_matches:["private_wa_chats","private_wa_inboxes","contacts","conversations","deals","contact_notes","contact_stage_history","advisor_tasks"],
+ rpc_sales_followup_list_v2:["contacts","conversations","deals","contact_notes","contact_stage_history","advisor_tasks","contact_aliases","private_activity","messages"],
+ rpc_valle_admin_chat_metrics_v3:["conversations","contacts","deals","messages","private_activity","advisor_tasks","contact_notes","contact_stage_history","conversation_archives"],
+ rpc_valle_sales_dashboard:["conversations","deals","advisor_tasks","contact_stage_history"],
+ rpc_crm_visible_contact_aliases:["contact_aliases","conversations","contacts"],
+};
+const nonMutatingRpc=new Set(["internal_chat_unread","can_transfer_own_crm","valle_supervisor_chat_detail","private_wa_chat_cache_versions","private_wa_message_cache_versions","inbox_list_delta","touch_presence","claim_my_agenda_notifications"]);
+type Saved={body:ArrayBuffer;status:number;statusText:string;headers:[string,string][];expires:number;resource:string};
+type Pending={promise:Promise<Saved>;resource:string};
+const entries=new Map<string,Saved>();
+const pending=new Map<string,Pending>();
+let scope="",live=false,epoch=0;
+const MAX_ENTRIES=96,MAX_BYTES=16*1024*1024,MAX_ITEM=2*1024*1024,TTL=60_000;
+let byteCount=0;
+function remove(key:string){const old=entries.get(key);if(old){byteCount-=old.body.byteLength;entries.delete(key);}}
+export function clearNavigationCache(){epoch++;entries.clear();pending.clear();byteCount=0;}
+export function setNavigationScope(identity:string,connected:boolean){
+ if(scope!==identity||live!==connected){clearNavigationCache();scope=identity;live=connected;}
+}
+export function navigationLive(){return live;}
+export function invalidateNavigationCache(table:string){
+ if(table==="profiles"||table==="*"){clearNavigationCache();return;}
+ epoch++;
+ for(const [key,value] of entries)if(reads[value.resource]?.includes(table))remove(key);
+ for(const [key,value] of pending)if(reads[value.resource]?.includes(table))pending.delete(key);
+}
+function response(v:Saved){return new Response(v.status===204||v.status===205||v.status===304?null:v.body.slice(0),{status:v.status,statusText:v.statusText,headers:v.headers});}
+function cancelled(signal?:AbortSignal|null){if(signal?.aborted)throw signal.reason??new DOMException("Aborted","AbortError");}
+function add(key:string,value:Saved){remove(key);entries.set(key,value);byteCount+=value.body.byteLength;while(entries.size>MAX_ENTRIES||byteCount>MAX_BYTES){const first=entries.keys().next().value;if(first===undefined)break;remove(first);}}
+export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>{
+ const raw=typeof input==="string"?input:input instanceof URL?input.href:null;
+ if(typeof window==="undefined"||!raw)return fetch(input,init);
+ const url=new URL(raw,window.location.origin),base=process.env.NEXT_PUBLIC_SUPABASE_URL;
+ if(!base||url.origin!==new URL(base).origin||!url.pathname.startsWith("/rest/v1/"))return fetch(input,init);
+ const method=(init?.method??"GET").toUpperCase(),path=url.pathname.slice("/rest/v1/".length);
+ const rpc=path.startsWith("rpc/"),resource=rpc?"rpc_"+path.slice(4):path;
+ const allowed=!!reads[resource]&&(method==="GET"||(method==="POST"&&rpc&&typeof init?.body==="string"));
+ if(!allowed){
+  const mutates=method!=="GET"&&method!=="HEAD"&&!(rpc&&(nonMutatingRpc.has(path.slice(4))||reads[resource]));
+  if(mutates)invalidateNavigationCache(rpc?"*":path);
+  const result=await fetch(input,init);
+  if(mutates&&result.ok)invalidateNavigationCache(rpc?"*":path);
+  return result;
+ }
+ if(!scope||!live||document.visibilityState!=="visible")return fetch(input,init);
+ const headers=new Headers(init?.headers);
+ // The exact bearer is part of the cache key; a token refresh cannot
+ // accidentally reuse the former session's responses.
+ if(!headers.get("authorization"))return fetch(input,init);
+ const key=JSON.stringify([scope,method,url.href,Array.from(headers.entries()).sort(),init?.body??""]);
+ cancelled(init?.signal);
+ const hit=entries.get(key);
+ if(hit&&hit.expires>Date.now()){entries.delete(key);entries.set(key,hit);return response(hit);}
+ if(hit)remove(key);
+ let work=pending.get(key);
+ if(!work){
+  const generation=epoch,identity=scope;
+  const promise=(async()=>{
+   // Independent request lifecycle: unmounting one screen must not abort
+   // the same read still needed by another screen. No unlimited network wait.
+   const rawResponse=await fetch(input,{...init,signal:AbortSignal.timeout(30000)});
+   const body=await rawResponse.arrayBuffer();
+   const value:Saved={body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+TTL,resource};
+   if(rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch)add(key,value);
+   return value;
+  })();
+  work={resource,promise};pending.set(key,work);
+  const item=work;void promise.finally(()=>{if(pending.get(key)===item)pending.delete(key);}).catch(()=>{});
+ }
+ const result=await work.promise;
+ cancelled(init?.signal);
+ return response(result);
+}

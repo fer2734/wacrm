@@ -11,8 +11,8 @@ export function useContactActivity(ids:string[],identity:string){
  const key=[...new Set(ids.filter(Boolean))].sort().join(",");
  const [snapshot,setSnapshot]=useState<{identity:string;data:Record<string,ContactActivity>}>({identity:"",data:{}});
  useEffect(()=>{let cancelled=false,running=false;const controller=new AbortController();const refresh=async()=>{if(running||document.visibilityState!=="visible")return;running=true;try{const data=await loadContactActivity(key?key.split(","):[],controller.signal);if(!cancelled)setSnapshot({identity,data});}catch{}finally{running=false;}};
- if(identity){void refresh();}const timer=setInterval(()=>void refresh(),60000);window.addEventListener("wacrm-agenda-changed",refresh);window.addEventListener("focus",refresh);
- return()=>{cancelled=true;controller.abort();clearInterval(timer);window.removeEventListener("wacrm-agenda-changed",refresh);window.removeEventListener("focus",refresh);};
+ if(identity){void refresh();}const timer=setInterval(()=>void refresh(),60000);window.addEventListener("wacrm-agenda-changed",refresh);window.addEventListener("focus",refresh);const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","messages","conversations","private_activity","advisor_tasks"].includes(t))void refresh();};window.addEventListener("wacrm:cache-change",changed);
+ return()=>{cancelled=true;controller.abort();clearInterval(timer);window.removeEventListener("wacrm-agenda-changed",refresh);window.removeEventListener("focus",refresh);window.removeEventListener("wacrm:cache-change",changed);};
  },[key,identity]);
  return snapshot.identity===identity?snapshot.data:{};
 }

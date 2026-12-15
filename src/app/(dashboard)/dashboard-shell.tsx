@@ -1,5 +1,6 @@
 "use client";
 
+import {CRMCacheBridge} from "@/components/layout/crm-cache-bridge";
 import {ContactAliasesProvider} from "@/hooks/use-contact-aliases";
 import {LoadSavedAppearance} from "@/components/settings/saved-appearance";
 import {AgendaAlarmListener} from "@/components/agenda/agenda-alarm-listener";
@@ -51,6 +52,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
     <div className="relative flex h-[100dvh] min-h-0 overflow-hidden bg-background">
       {/* Reports this tab's online/away presence once we know a user is
           signed in. Headless — renders nothing. */}
+      <CRMCacheBridge />
       <LoadSavedAppearance />
       <AgendaAlarmListener />
       <PresenceHeartbeat />
