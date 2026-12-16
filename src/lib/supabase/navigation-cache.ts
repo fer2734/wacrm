@@ -1,5 +1,5 @@
 "use client";
-import {resetSharedLists,setSharedScope,markSharedMutation} from "./shared-list-cache";
+import {resetSharedLists,setSharedScope,markSharedMutation,markSharedChange} from "./shared-list-cache";
 
 // Browser-session cache. Never persist customer payloads to disk or use
 // this cache as a source of authorization. Only reuse successful RLS-checked
@@ -58,15 +58,23 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  // Open-thread reads do not share list snapshots or pending requests.
  const detailRead=method==="GET"&&(resource==="messages"||resource==="private_wa_messages"||resource==="private_wa_notes"||resource==="contact_notes"||resource==="pipeline_stages"||((resource==="deals"||resource==="conversation_archives")&&url.searchParams.has("conversation_id")));
  if(detailRead||(rpc&&resource==="rpc_inbox_message_delta"&&method==="POST"))return fetch(input,{...init,cache:"no-store"});
- // Cancellable list work must stop on mobile when the list is hidden.
- // The authorized shared list retains its own snapshot, not the network task.
- if(init?.signal&&((method==="GET"&&["conversations","deals","conversation_archives"].includes(resource))||(rpc&&method==="POST"&&resource==="rpc_valle_contact_activity_v2")))return fetch(input,{...init,cache:"no-store"});
+ // Keep direct list fetches cancellable. Activity reads instead use the
+ // session-scoped, permission-checked single-flight cache below: concurrent
+ // views can share one RPC while an unmounted caller discards its result.
+ if(init?.signal&&method==="GET"&&["conversations","deals","conversation_archives"].includes(resource))return fetch(input,{...init,cache:"no-store"});
  const allowed=!!reads[resource]&&(method==="GET"||(method==="POST"&&rpc&&typeof init?.body==="string"));
  if(!allowed){
   const mutates=method!=="GET"&&method!=="HEAD"&&!(rpc&&(nonMutatingRpc.has(path.slice(4))||reads[resource]));
-  if(mutates){markSharedMutation(rpc?"*":path);invalidateNavigationCache(rpc?"*":path);}
+  // An exact primary-key mutation only dirties that row. The shared-list
+  // delta loader rechecks it under RLS instead of reloading the entire list.
+  // Never use this shortcut for an RPC, insert, broad filter or unknown ID.
+  const idFilter=url.searchParams.getAll("id");
+  const rowId=(method==="PATCH"||method==="DELETE")&&!rpc&&idFilter.length===1&&/^eq\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idFilter[0])?idFilter[0].slice(3):null;
+  const rowTable=path==="conversations"?"conversation_row":path==="advisor_tasks"?"agenda_row":null;
+  const mark=()=>{if(rowId&&rowTable)markSharedChange({table:rowTable,rowId});else markSharedMutation(rpc?"*":path);};
+  if(mutates){mark();invalidateNavigationCache(rpc?"*":path);}
   const result=await fetch(input,init);
-  if(mutates&&result.ok)invalidateNavigationCache(rpc?"*":path);
+  if(mutates&&result.ok){if(rowId&&rowTable)mark();invalidateNavigationCache(rpc?"*":path);}
   return result;
  }
  if(!scope||!live||document.visibilityState!=="visible")return fetch(input,init);
