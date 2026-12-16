@@ -1,29 +1,7 @@
 import {supabaseAdmin} from '@/lib/flows/admin-client';
-import {engineSendText,engineSendInteractiveButtons,engineSendInteractiveList} from '@/lib/flows/meta-send';
-interface IdleRun {current_node_key?:string;id:string;account_id:string;user_id:string;contact_id:string;conversation_id:string;vars:Record<string,unknown>;last_prompt_message_id:string;idle_reminder_claimed_at:string;idle_reminder_sent_at:string|null;transition_seq:number;idle_reminder_seq:number;ended_at:string}
-function reminderText(run:IdleRun,original:string):string{
- return run.current_node_key==='cuota'?'¿Qué importe mensual te quedaría cómodo pagar?':original;
-}
-async function processReminders(){
- const db=supabaseAdmin();const {data,error}=await db.rpc('claim_sales_idle_reminders');if(error)throw new Error(error.message);
- for(const run of (data??[]) as IdleRun[]){
-  try{
-   const {data:prompt,error:pe}=await db.from('messages').select('content_type,content_text,interactive_payload').eq('id',run.last_prompt_message_id).eq('conversation_id',run.conversation_id).maybeSingle();
-   if(pe||!prompt)throw new Error('Pending question unavailable');
-   const {data:current,error:ce}=await db.rpc('sales_idle_reminder_current',{p_run:run.id,p_claim:run.idle_reminder_claimed_at});
-   if(ce)throw new Error(ce.message);if(!current)continue;
-   const common={accountId:run.account_id,userId:run.user_id,contactId:run.contact_id,conversationId:run.conversation_id,stopWhenAssigned:true};
-   const p=prompt.interactive_payload;
-   if(prompt.content_type==='interactive'&&p?.kind==='buttons')await engineSendInteractiveButtons({...common,bodyText:reminderText(run,p.body).slice(0,1024),headerText:p.header,footerText:p.footer,buttons:p.buttons});
-   else if(prompt.content_type==='interactive'&&p?.kind==='list')await engineSendInteractiveList({...common,bodyText:reminderText(run,p.body).slice(0,1024),headerText:p.header,footerText:p.footer,buttonLabel:p.button_label,sections:p.sections});
-   else if(prompt.content_type==='text'&&prompt.content_text)await engineSendText({...common,text:reminderText(run,prompt.content_text)});
-   else throw new Error('Unsupported pending prompt');
-   const {error:saveError}=await db.from('flow_runs').update({idle_reminder_sent_at:new Date().toISOString()}).eq('id',run.id).eq('status','active').eq('transition_seq',run.transition_seq).eq('idle_reminder_claimed_at',run.idle_reminder_claimed_at);
-   if(saveError)throw new Error(saveError.message);
-  }catch(error){console.error('[sales-followup] reminder failed',error instanceof Error?error.message:'send failed');}
- }
-}
-export async function processIdleSalesRuns(){await processReminders();const db=supabaseAdmin();const {data,error}=await db.rpc('claim_idle_sales_runs');if(error)throw new Error(error.message);
+import {engineSendText} from '@/lib/flows/meta-send';
+interface IdleRun {id:string;account_id:string;user_id:string;contact_id:string;conversation_id:string;vars:Record<string,unknown>}
+export async function processIdleSalesRuns(){const db=supabaseAdmin();const {data,error}=await db.rpc('claim_idle_sales_runs');if(error)throw new Error(error.message);
  for(const run of (data??[]) as IdleRun[]){
   const {data:prior}=await db.from('flow_run_events').select('id').eq('flow_run_id',run.id).eq('event_type','timeout').contains('payload',{reason:'idle_after_reminder',notice_sent:true}).limit(1);
   let sent=!!prior?.length;

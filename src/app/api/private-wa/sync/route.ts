@@ -20,10 +20,13 @@ export async function POST(req:Request){
  const v=JSON.parse(raw);
  if(!uuid(v.accountId)||!uuid(v.userId)||!uuid(v.inboxId)||!/^\d{8,18}$/.test(v.linkedNumber||""))return reply({error:"Invalid identity"},400);
  const db=supabaseAdmin(),scope={account_id:v.accountId,user_id:v.userId,linked_number:v.linkedNumber};
- const {data:profile,error:pe}=await db.from("profiles").select("account_id").eq("user_id",v.userId).maybeSingle();
- if(pe||profile?.account_id!==v.accountId)return reply({error:"Forbidden"},403);
- const {data:inbox,error:ie}=await db.from("private_wa_inboxes").select("linked_number").eq("id",v.inboxId).eq("account_id",v.accountId).eq("user_id",v.userId).maybeSingle();
- if(ie||!inbox)return reply({error:"Unknown inbox"},403);
+ // Keep authorization live on every signed callback. Never cache membership.
+ const {data:inbox,error:scopeError}=await db.rpc("valle_sync_scope_v1",{
+  p_account:v.accountId,p_user:v.userId,p_inbox:v.inboxId,
+  p_number:v.linkedNumber,p_list:v.action==="bot-list"
+ });
+ if(scopeError)return reply({error:"Scope lookup unavailable"},503);
+ if(!inbox)return reply({error:"Unknown inbox"},403);
  if(v.action==="connected"){
   if(inbox.linked_number&&inbox.linked_number!==v.linkedNumber)return reply({error:"Wrong number for inbox"},409);
   if(inbox.linked_number===v.linkedNumber)return reply({ok:true});
@@ -40,10 +43,7 @@ export async function POST(req:Request){
   const {data,error}=await db.from("private_wa_chats").select("chat_id,sync_cursor,sync_cursor_at").match(scope).order("chat_id").range(Math.max(0,Number(v.offset)||0),Math.max(0,Number(v.offset)||0)+499);
   return error?reply({error:"Database unavailable"},500):reply({rows:data});
  }
- if(v.action==="bot-list"){
-  const {data,error}=await db.from("private_wa_chats").select("chat_id,bot_state,bot_revision,archived").match(scope).eq("bot_state->>status","active").limit(1000);
-  return error?reply({error:"Bot list failed"},500):reply({rows:data});
- }
+ if(v.action==="bot-list")return reply({rows:inbox.rows??[]});
  if(v.action==="bot-context"||v.action==="bot-save"){
   if(!chatId(v.chatId)||String(v.chatId).endsWith("@g.us"))return reply({error:"Invalid bot chat"},400);
   const key={...scope,chat_id:v.chatId};

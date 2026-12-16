@@ -1,7 +1,7 @@
 "use client";
 // Small authorized list snapshots shared by route mounts. No customer data is
 // written to disk. A disconnected or changed session cannot reuse a snapshot.
-type Item={key:string;table:string;identity:string;linked?:string;rows:unknown[];dirty:Set<string>;full:boolean;revision:number;at:number};
+type Item={pending?:{revision:number;promise:Promise<unknown[]>};key:string;table:string;identity:string;linked?:string;rows:unknown[];dirty:Set<string>;full:boolean;revision:number;at:number};
 type Change={table:string;rowId?:string;chatId?:string;linkedNumber?:string;revoked?:boolean;op?:string};
 const lists=new Map<string,Item>();let active="",connected=false,generation=0;
 const MAX=12,MAX_AGE=120000,MAX_DIRTY=100;
@@ -29,12 +29,28 @@ function abort(signal?:AbortSignal){if(signal?.aborted)throw signal.reason??new 
 export async function readSharedList<T>(o:Options<T>):Promise<T[]>{
  const usable=connected&&active.startsWith(o.identity+":")&&document.visibilityState==="visible";
  if(!usable)return o.full();
- const epoch=generation,key=active+":"+o.table+":"+o.key;
+ const epoch=generation,key=JSON.stringify([active,o.table,o.key,o.linked]);
  let item=lists.get(key);
  if(!item){item={key,table:o.table,identity:o.identity,linked:o.linked,rows:[],dirty:new Set(),full:true,revision:0,at:0};lists.set(key,item);while(lists.size>MAX){const first=lists.keys().next().value;if(first===undefined)break;lists.delete(first);}}
  abort(o.signal);
  if(!item.full&&!item.dirty.size&&Date.now()-item.at<MAX_AGE)return (item.rows as T[]).slice();
+ // Join only a read of the same authorized snapshot. The initiating view
+ // owns its abort signal; a surviving view retries if that view unmounts.
+ const flight=item.pending;
+ if(flight&&flight.revision===item.revision){
+  try{
+   const rows=await flight.promise;
+   abort(o.signal);
+   if(epoch!==generation)throw new DOMException("Session changed","AbortError");
+   return (rows as T[]).slice();
+  }catch(error){
+   abort(o.signal);
+   if(epoch!==generation||!(error instanceof Error&&error.name==="AbortError"))throw error;
+   return readSharedList(o);
+  }
+ }
  const revision=item.revision,dirty=[...item.dirty];
+ const promise=(async()=>{
  const full=item.full||Date.now()-item.at>=MAX_AGE||dirty.length>MAX_DIRTY;
  let rows:T[];
  if(full)rows=await o.full();
@@ -43,6 +59,10 @@ export async function readSharedList<T>(o:Options<T>):Promise<T[]>{
  if(generation!==epoch||!connected||!active.startsWith(o.identity+":"))throw new DOMException("Session changed","AbortError");
  rows.sort(o.sort);
  if(lists.get(key)===item&&item.revision===revision){item.rows=rows;item.full=false;item.dirty.clear();item.at=Date.now();}
- else if(lists.get(key)===item){item.full=true;}
+ // A concurrent invalidation already recorded dirty rows or set full.
+ // A late response must never invalidate a newer completed snapshot.
  return rows.slice();
+ })();
+ item.pending={revision,promise};
+ try{return await promise;}finally{if(item.pending?.promise===promise)item.pending=undefined;}
 }

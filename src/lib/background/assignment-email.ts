@@ -2,6 +2,7 @@ import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import { formatBotSummary } from '@/lib/inbox/bot-summary';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 
+let lastAssignmentRecovery=0;
 export async function processAssignmentEmails() {
   const key = process.env.BREVO_API_KEY;
   const sender = process.env.BREVO_SENDER_EMAIL;
@@ -9,7 +10,11 @@ export async function processAssignmentEmails() {
   const db = supabaseAdmin();
   const now = new Date().toISOString();
   // A process crash after sending is ambiguous: do not duplicate the email.
-  await db.from('assignment_email_outbox').update({status:'uncertain',last_error:'Worker interrupted during send'}).eq('status','sending').lt('claimed_at',new Date(Date.now()-300000).toISOString());
+  if(Date.now()-lastAssignmentRecovery>=60000){
+  const {error:recovery}=await db.from('assignment_email_outbox').update({status:'uncertain',last_error:'Worker interrupted during send'}).eq('status','sending').lt('claimed_at',new Date(Date.now()-300000).toISOString());
+  if(!recovery)lastAssignmentRecovery=Date.now();
+  else console.error('[assignment-email] queue recovery failed');
+  }
   const {data:jobs,error} = await db.from('assignment_email_outbox').select('*').eq('status','pending').lte('next_attempt_at',now).order('created_at').limit(10);
   if (error) throw new Error('Assignment email queue unavailable');
   for (const job of jobs ?? []) {
@@ -22,7 +27,7 @@ export async function processAssignmentEmails() {
     try {
       const {data:profile,error:pe}=await db.from('profiles').select('email,full_name,account_role').eq('user_id',job.user_id).eq('account_id',job.account_id).maybeSingle();
       const {data:conv,error:ce}=await db.from('conversations').select('assigned_agent_id,contact_id').eq('id',job.conversation_id).eq('account_id',job.account_id).maybeSingle();
-      if(pe||ce){await finish({status:'pending',next_attempt_at:new Date(Date.now()+60000).toISOString(),last_error:'Lookup failed'});continue;}
+      if(pe||ce){await finish({status:'pending',next_attempt_at:new Date(Date.now()+60000).toISOString(),last_error:pe?'Seller profile lookup failed':'Conversation lookup failed'});continue;}
       if(!profile?.email || profile.account_role!=='agent' || !conv || conv.assigned_agent_id!==job.user_id){await finish({status:'skipped',last_error:'No current eligible recipient'});continue;}
       // Use the verified login address rather than user-editable profile data.
       const {data:auth,error:ae}=await db.auth.admin.getUserById(job.user_id);

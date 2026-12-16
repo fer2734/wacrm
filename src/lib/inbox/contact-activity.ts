@@ -3,8 +3,8 @@ import {useEffect,useState} from "react";
 import {createClient} from "@/lib/supabase/client";
 export type ContactActivity={conversation_id:string;last_sent_at:string|null;source:"general"|"private"|null;next_followup_at:string|null;last_message_at?:string|null};
 export async function loadContactActivity(ids:string[],signal?:AbortSignal):Promise<Record<string,ContactActivity>>{
- const unique=[...new Set(ids.filter(Boolean))];const result:Record<string,ContactActivity>={};const db=createClient();
- for(let i=0;i<unique.length;i+=200){const query=db.rpc("valle_contact_activity_v2",{p_conversations:unique.slice(i,i+200)});const {data,error}=await (signal?query.abortSignal(signal):query);if(error)throw error;for(const row of (data||[]) as ContactActivity[])result[row.conversation_id]=row;}
+ const unique=[...new Set(ids.filter(Boolean))].sort();const result:Record<string,ContactActivity>={};const db=createClient();
+ for(let i=0;i<unique.length;i+=400){const query=db.rpc("valle_contact_activity_v2",{p_conversations:unique.slice(i,i+400)});const {data,error}=await (signal?query.abortSignal(signal):query);if(error)throw error;for(const row of (data||[]) as ContactActivity[])result[row.conversation_id]=row;}
  return result;
 }
 export function useContactActivity(ids:string[],identity:string,enabled=true){

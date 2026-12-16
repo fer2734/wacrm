@@ -9,8 +9,18 @@ import {processMemberDeletions} from '@/lib/auth/member-deletion';
 type State={started:boolean;busy:boolean;lastTick:string|null;lastSuccess:string|null};
 const host=globalThis as typeof globalThis&{valleFollowupWorker?:State};
 export function workerState(){return host.valleFollowupWorker??{started:false,busy:false,lastTick:null,lastSuccess:null}}
+let lastMissing=-1;
+async function reconcileSales(){
+ const {data,error}=await supabaseAdmin().rpc('valle_reconcile_sales_v1');
+ if(error)throw new Error('Sales reconciliation unavailable');
+ if(data?.unmonitored!==lastMissing){
+  lastMissing=data?.unmonitored;
+  console.info('[private-wa] linked inboxes without heartbeat:',lastMissing);
+ }
+ if(data?.reconciled)console.info('[sales] stale assigned runs closed:',data.reconciled);
+}
 export function startFollowupWorker(){startPushWorker();if(host.valleFollowupWorker?.started)return;const state:State={started:true,busy:false,lastTick:null,lastSuccess:null};host.valleFollowupWorker=state;
- const jobs=[{name:'sales',run:processIdleSalesRuns,ms:15000,last:0},{name:'member-deletions',run:processMemberDeletions,ms:60000,last:0},{name:'assignment-email',run:processAssignmentEmails,ms:15000,last:0},{name:'agenda-email',run:processAgendaEmails,ms:15000,last:0},{name:'daily-seller-report',run:processDailySellerReports,ms:60000,last:0}];
+ const jobs=[{name:'sales-health',run:reconcileSales,ms:300000,last:0},{name:'sales',run:processIdleSalesRuns,ms:15000,last:0},{name:'member-deletions',run:processMemberDeletions,ms:60000,last:0},{name:'assignment-email',run:processAssignmentEmails,ms:15000,last:0},{name:'agenda-email',run:processAgendaEmails,ms:15000,last:0},{name:'daily-seller-report',run:processDailySellerReports,ms:60000,last:0}];
  const tick=async()=>{if(state.busy)return;state.busy=true;state.lastTick=new Date().toISOString();try{const now=Date.now(),due=jobs.filter(job=>now-job.last>=job.ms);const results=await Promise.allSettled(due.map(job=>{job.last=now;return job.run()}));results.forEach((result,i)=>{if(result.status==='rejected')console.error('[background '+due[i].name+']',result.reason instanceof Error?result.reason.message:'worker error')});if(results.every(result=>result.status==='fulfilled'))state.lastSuccess=new Date().toISOString()}catch(error){console.error('[sales-followup]',error instanceof Error?error.message:'worker error')}finally{state.busy=false}};
  const timer=setInterval(()=>void tick(),15000);timer.unref();void tick();
 }
@@ -97,12 +107,16 @@ function agendaEmailContent(task:AgendaEmailTask,phase:string,starts:number,ctx:
  return {subject,textContent,htmlContent};
 }
 
+let lastAgendaRecovery=0;
 async function processAgendaEmails(){
  const key=process.env.BREVO_API_KEY,sender=process.env.BREVO_SENDER_EMAIL;
  if(!key||!sender)throw new Error('Agenda email provider is not configured');
  const db=supabaseAdmin(),now=new Date().toISOString();
+ if(Date.now()-lastAgendaRecovery>=60000){
  const {error:stale}=await db.from('agenda_email_outbox').update({status:'uncertain',last_error:'Worker interrupted during send'}).eq('status','sending').lt('claimed_at',new Date(Date.now()-300000).toISOString());
  if(stale)throw new Error('Agenda queue recovery unavailable');
+ lastAgendaRecovery=Date.now();
+ }
  const {data:jobs,error}=await db.from('agenda_email_outbox').select('*').eq('status','pending').lte('next_attempt_at',now).order('next_attempt_at').limit(10);
  if(error)throw new Error('Agenda email queue unavailable');
  await Promise.all((jobs??[]).map(async job=>{
@@ -113,13 +127,17 @@ async function processAgendaEmails(){
    const {error:e}=await db.from('agenda_email_outbox').update(fields).eq('notification_id',job.notification_id).eq('status','sending');
    if(e)throw new Error('Agenda email result write failed');
   };
-  const retry=()=>job.attempts<4?{status:'pending',next_attempt_at:new Date(Date.now()+60000*2**job.attempts).toISOString(),last_error:'Temporary lookup or rate limit'}:{status:'failed',last_error:'Retry limit reached'};
+  const retry=(stage:string,cause?:unknown)=>{
+   const code=(cause as {code?:unknown}|null)?.code;
+   const reason=stage+(typeof code==='string'&&/^[a-z0-9_]{2,40}$/i.test(code)?' ('+code+')':'');
+   return job.attempts<4?{status:'pending',next_attempt_at:new Date(Date.now()+60000*2**job.attempts).toISOString(),last_error:reason}:{status:'failed',last_error:'Retry limit reached: '+reason};
+  };
   let dispatching=false;
   try{
    const {data:profile,error:pe}=await db.from('profiles').select('email,full_name,account_role').eq('user_id',job.user_id).eq('account_id',job.account_id).maybeSingle();
    const {data:auth,error:ae}=await db.auth.admin.getUserById(job.user_id);
    const {data:task,error:te}=await db.from('advisor_tasks').select('title,kind,starts_at,client_name,client_phone,notes,contact_id,completed,email_alarm_fired_for').eq('id',job.task_id).eq('user_id',job.user_id).eq('account_id',job.account_id).maybeSingle();
-   if(pe||ae||te){await finish(retry());return;}
+   if(pe||ae||te){await finish(retry(pe?"Seller profile":ae?"Seller auth":"Task lookup",pe||ae||te));return;}
    const email=auth.user?.email;
    const starts=Date.parse(job.starts_at);
    if(!task||task.completed||Date.parse(task.starts_at)!==starts||(job.phase==='before'&&Date.now()>=starts)||Date.now()-starts>86400000||(job.phase==='due'&&task.email_alarm_fired_for&&Date.parse(task.email_alarm_fired_for)===starts)){await finish({status:'skipped',last_error:'Activity completed, rescheduled, expired or previously claimed'});return;}
@@ -128,10 +146,10 @@ async function processAgendaEmails(){
    if(job.account_id===valleAccount&&profile.account_role==='agent'&&!supervisors.includes(job.user_id)){
     for(const id of supervisors){
      const {data:sp,error:se}=await db.from('profiles').select('email').eq('account_id',job.account_id).eq('user_id',id).maybeSingle();
-     if(se){await finish(retry());return;}
+     if(se){await finish(retry("Supervisor profile",se));return;}
      if(!sp?.email)continue;
      const {data:sa,error:sae}=await db.auth.admin.getUserById(id);
-     if(sae){await finish(retry());return;}
+     if(sae){await finish(retry("Supervisor auth",sae));return;}
      const address=sa.user?.email;
      if(address&&sa.user?.email_confirmed_at&&address.toLowerCase()===sp.email.trim().toLowerCase()&&address.toLowerCase()!==email.toLowerCase()&&!cc.some(r=>r.email.toLowerCase()===address.toLowerCase()))cc.push({email:address});
     }
@@ -141,8 +159,8 @@ async function processAgendaEmails(){
    dispatching=true;
    const response=await fetch('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':key,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({sender:{email:sender,name:process.env.BREVO_SENDER_NAME||'Valle Automotores'},to:[{email}],...(cc.length?{bcc:cc}:{}),...content}),signal:AbortSignal.timeout(15000)});
    if(response.ok){const result=await response.json().catch(()=>({}));await finish({status:'sent',sent_at:new Date().toISOString(),provider_id:result.messageId??null,last_error:null});}
-   else if(response.status===429)await finish(retry());
+   else if(response.status===429)await finish(retry('Brevo HTTP 429'));
    else await finish({status:response.status>=500?'uncertain':'failed',last_error:'Brevo HTTP '+response.status});
-  }catch{await finish(dispatching?{status:'uncertain',last_error:'Send outcome unknown'}:retry());}
+  }catch(cause){await finish(dispatching?{status:'uncertain',last_error:'Send outcome unknown'}:retry('Agenda preparation',cause));}
  }));
 }
