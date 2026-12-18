@@ -1,18 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Save, StickyNote, X } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import type { ContactNote } from "@/types";
+import {useContactNotes} from "@/hooks/use-contact-notes";
 import { NoteContent } from "./note-content";
 
 export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNotesChange }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode; onNotesChange?: (notes:ContactNote[])=>void }) {
   const { user, accountId } = useAuth();
-  const [notes, setNotes] = useState<ContactNote[]>([]);
+  const {notes,loading}=useContactNotes(contactId);
   useEffect(()=>{onNotesChange?.(notes);},[notes,onNotesChange]);
-  const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
@@ -21,53 +21,6 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const previousEditSignal = useRef(editSignal);
-
-  const refreshing = useRef(false);
-  const refreshPending = useRef(false);
-  const refresh = useCallback(async () => {
-    if (document.visibilityState !== "visible") return;
-    if (refreshing.current) { refreshPending.current = true; return; }
-    refreshing.current = true;
-    try {
-      do {
-        refreshPending.current = false;
-        const { data, error } = await createClient()
-          .from("contact_notes")
-          .select("id,contact_id,user_id,account_id,note_text,created_at")
-          .eq("contact_id", contactId)
-          .order("created_at", { ascending: false });
-        if (error) console.warn("Error sincronizando notas:", error.message);
-        else {const next=(data??[]) as ContactNote[];setNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}
-      } while (refreshPending.current && document.visibilityState === "visible");
-    } catch (error) {
-      console.warn("Error sincronizando notas:", error);
-    } finally {
-      refreshing.current = false;
-      setLoading(false);
-    }
-  }, [contactId]);
-
-  useEffect(() => {
-    void refresh();
-    const supabase = createClient();
-    const onChanged = () => { void refresh(); };
-    window.addEventListener("wacrm:contact-notes-changed", onChanged);
-    document.addEventListener("visibilitychange", onChanged);
-    window.addEventListener("online", onChanged);
-    const subscription = supabase.channel("chat-notes-" + contactId)
-      .on("postgres_changes", {
-        event: "*", schema: "public", table: "contact_notes",
-        filter: "contact_id=eq." + contactId
-      }, onChanged).subscribe();
-    const timer = window.setInterval(onChanged, 30000);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("wacrm:contact-notes-changed", onChanged);
-      document.removeEventListener("visibilitychange", onChanged);
-      window.removeEventListener("online", onChanged);
-      void supabase.removeChannel(subscription);
-    };
-  }, [contactId, refresh]);
 
   useEffect(() => {
     if (editSignal > previousEditSignal.current) {
@@ -126,7 +79,6 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
         }
       }
       cancel();
-      void refresh();
       window.dispatchEvent(new Event("wacrm:contact-notes-changed"));
       toast.success("Nota guardada");
     } catch {

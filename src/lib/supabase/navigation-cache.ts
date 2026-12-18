@@ -1,4 +1,5 @@
 "use client";
+import {createRequestGate,type Lane} from "./request-gate";
 import {resetSharedLists,setSharedScope,markSharedMutation,markSharedChange} from "./shared-list-cache";
 
 // Browser-session cache. Never persist customer payloads to disk or use
@@ -27,6 +28,7 @@ const reads:Record<string,string[]> = {
 const nonMutatingRpc=new Set(["internal_chat_unread","can_transfer_own_crm","valle_supervisor_chat_detail","private_wa_chat_cache_versions","private_wa_message_cache_versions","inbox_list_delta","touch_presence","claim_my_agenda_notifications"]);
 type Saved={body:ArrayBuffer;status:number;statusText:string;headers:[string,string][];expires:number;resource:string};
 type Pending={promise:Promise<Saved>;resource:string};
+const gate=createRequestGate();
 const entries=new Map<string,Saved>();
 const pending=new Map<string,Pending>();
 let scope="",live=false,epoch=0;
@@ -55,13 +57,19 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  if(!base||url.origin!==new URL(base).origin||!url.pathname.startsWith("/rest/v1/"))return fetch(input,init);
  const method=(init?.method??"GET").toUpperCase(),path=url.pathname.slice("/rest/v1/".length);
  const rpc=path.startsWith("rpc/"),resource=rpc?"rpc_"+path.slice(4):path;
- // Open-thread reads do not share list snapshots or pending requests.
- const detailRead=method==="GET"&&(resource==="messages"||resource==="private_wa_messages"||resource==="private_wa_notes"||resource==="contact_notes"||resource==="pipeline_stages"||((resource==="deals"||resource==="conversation_archives")&&url.searchParams.has("conversation_id")));
- if(detailRead||(rpc&&resource==="rpc_inbox_message_delta"&&method==="POST"))return fetch(input,{...init,cache:"no-store"});
+ const reading=method==="GET"||method==="HEAD"||(rpc&&(!!reads[resource]||nonMutatingRpc.has(path.slice(4))));
+ const background=["rpc_touch_presence","rpc_claim_my_agenda_notifications","rpc_internal_chat_unread","rpc_valle_contact_activity_v2"].includes(resource);
+ const lane:Lane=background?"background":reading?"interactive":"write";
+ const send=(options?:RequestInit)=>gate.run(lane,()=>{const timeout=AbortSignal.timeout(20000);return fetch(input,reading?{...options,signal:options?.signal?AbortSignal.any([options.signal,timeout]):timeout}:options);},options?.signal??undefined);
+
+ // A conversation window must remain fresh; other detail reads may share
+ // the permission-scoped cache while the invalidation channels are live.
+ const freshRead=resource==="messages"||resource==="private_wa_messages"||resource==="rpc_inbox_message_delta";
+ const detailRead=method==="GET"&&(resource==="private_wa_notes"||resource==="contact_notes"||resource==="contact_stage_history"||((resource==="deals"||resource==="conversation_archives")&&url.searchParams.has("conversation_id")));
  // Keep direct list fetches cancellable. Activity reads instead use the
  // session-scoped, permission-checked single-flight cache below: concurrent
  // views can share one RPC while an unmounted caller discards its result.
- if(init?.signal&&method==="GET"&&["conversations","deals","conversation_archives"].includes(resource))return fetch(input,{...init,cache:"no-store"});
+ if(init?.signal&&method==="GET"&&["conversations","conversation_archives"].includes(resource))return send({...init,cache:"no-store"});
  const allowed=!!reads[resource]&&(method==="GET"||(method==="POST"&&rpc&&typeof init?.body==="string"));
  if(!allowed){
   const mutates=method!=="GET"&&method!=="HEAD"&&!(rpc&&(nonMutatingRpc.has(path.slice(4))||reads[resource]));
@@ -73,19 +81,19 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
   const rowTable=path==="conversations"?"conversation_row":path==="advisor_tasks"?"agenda_row":null;
   const mark=()=>{if(rowId&&rowTable)markSharedChange({table:rowTable,rowId});else markSharedMutation(rpc?"*":path);};
   if(mutates){mark();invalidateNavigationCache(rpc?"*":path);}
-  const result=await fetch(input,init);
+  const result=await send(init);
   if(mutates&&result.ok){if(rowId&&rowTable)mark();invalidateNavigationCache(rpc?"*":path);}
   return result;
  }
- if(!scope||!live||document.visibilityState!=="visible")return fetch(input,init);
+ if(!scope||!live||document.visibilityState!=="visible")return send(init);
  const headers=new Headers(init?.headers);
  // The exact bearer is part of the cache key; a token refresh cannot
  // accidentally reuse the former session's responses.
- if(!headers.get("authorization"))return fetch(input,init);
+ if(!headers.get("authorization"))return send(init);
  const key=JSON.stringify([scope,method,url.href,Array.from(headers.entries()).sort(),init?.body??""]);
  cancelled(init?.signal);
  const hit=entries.get(key);
- if(hit&&hit.expires>Date.now()){entries.delete(key);entries.set(key,hit);return response(hit);}
+ if(!freshRead&&hit&&hit.expires>Date.now()){entries.delete(key);entries.set(key,hit);return response(hit);}
  if(hit)remove(key);
  let work=pending.get(key);
  if(!work){
@@ -93,18 +101,28 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
   const promise=(async()=>{
    // Independent request lifecycle: unmounting one screen must not abort
    // the same read still needed by another screen. No unlimited network wait.
-   const rawResponse=await fetch(input,{...init,signal:AbortSignal.timeout(30000)});
+   const rawResponse=await gate.run(lane,()=>fetch(input,{...init,cache:"no-store",signal:AbortSignal.timeout(20000)}));
    const body=await rawResponse.arrayBuffer();
-   const value:Saved={body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+TTL,resource};
-   if(rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch&&revision===(revisions.get(resource)??0))add(key,value);
+   const value:Saved={body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+(detailRead?15000:TTL),resource};
+   if(!freshRead&&rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch&&revision===(revisions.get(resource)??0))add(key,value);
    return value;
   })();
   work={resource,promise};pending.set(key,work);
   const item=work;void promise.finally(()=>{if(pending.get(key)===item)pending.delete(key);}).catch(()=>{});
  }
  const requestScope=scope,requestEpoch=epoch;
- const result=await work.promise;
+ const result=await waitForRead(work.promise,init?.signal);
  cancelled(init?.signal);
  if(scope!==requestScope||requestEpoch!==epoch)throw new DOMException("Session or permissions changed","AbortError");
  return response(result);
+}
+
+function waitForRead<T>(promise:Promise<T>,signal?:AbortSignal|null):Promise<T>{
+ if(!signal)return promise;
+ if(signal.aborted)return Promise.reject(signal.reason);
+ return new Promise<T>((resolve,reject)=>{
+  const abort=()=>reject(signal.reason??new DOMException("Aborted","AbortError"));
+  signal.addEventListener("abort",abort,{once:true});
+  void promise.then(resolve,reject).finally(()=>signal.removeEventListener("abort",abort));
+ });
 }

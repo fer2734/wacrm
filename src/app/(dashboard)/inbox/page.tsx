@@ -89,7 +89,7 @@ function InboxPageInner() {
   // A reassignment can stop RLS-filtered realtime events for the old agent.
   useEffect(() => {
     if (!isAgent) return;
-    const timer = setInterval(() => {if(document.visibilityState==="visible"){invalidateNavigationCache("conversations");invalidateNavigationCache("messages");setResyncToken((n) => n + 1);}}, 120000);
+    const timer = setInterval(() => {if(document.visibilityState==="visible"){invalidateNavigationCache("conversations");invalidateNavigationCache("messages");setResyncToken((n) => n + 1);}}, 180000+Math.random()*30000);
     return () => clearInterval(timer);
   }, [isAgent]);
 

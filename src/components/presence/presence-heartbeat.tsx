@@ -36,6 +36,7 @@ export function PresenceHeartbeat() {
     const supabase = createClient();
     let cancelled = false;
     let lastBeatAt = 0;
+    let busy=false;
     lastActivityRef.current = Date.now();
 
     const markActive = () => {
@@ -49,14 +50,14 @@ export function PresenceHeartbeat() {
     };
 
     const beat = async () => {
-      if (cancelled) return;
+      if (cancelled || busy) return;
       // Coalesce bursts: a tab refocus fires visibilitychange AND focus
       // together, so skip a beat within 1s of the last to avoid two RPCs
       // in the same frame. The 30s interval is never affected.
       const t = Date.now();
       if (t - lastBeatAt < 1_000) return;
-      lastBeatAt = t;
-      const { data: { session } } = await supabase.auth.getSession();
+      lastBeatAt = t;busy=true;
+      try{const { data: { session } } = await supabase.auth.getSession();
       if (cancelled || session?.user.id !== user.id) return;
       const { error } = await supabase.rpc("touch_presence", {
         p_status: currentStatus(),
@@ -65,7 +66,7 @@ export function PresenceHeartbeat() {
         // Non-fatal: presence is best-effort. Log once per failure so a
         // misconfigured RPC is visible without spamming.
         console.error("[PresenceHeartbeat] touch_presence failed:", error.message);
-      }
+      }}catch{if(!cancelled)console.warn("[PresenceHeartbeat] temporarily unavailable");}finally{busy=false;}
     };
 
     // Activity listeners. `passive` so we never block scroll/input.

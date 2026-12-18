@@ -20,9 +20,26 @@ async function reconcileSales(){
  if(data?.reconciled)console.info('[sales] stale assigned runs closed:',data.reconciled);
 }
 export function startFollowupWorker(){startPushWorker();if(host.valleFollowupWorker?.started)return;const state:State={started:true,busy:false,lastTick:null,lastSuccess:null};host.valleFollowupWorker=state;
- const jobs=[{name:'sales-health',run:reconcileSales,ms:300000,last:0},{name:'sales',run:processIdleSalesRuns,ms:15000,last:0},{name:'member-deletions',run:processMemberDeletions,ms:60000,last:0},{name:'assignment-email',run:processAssignmentEmails,ms:15000,last:0},{name:'agenda-email',run:processAgendaEmails,ms:15000,last:0},{name:'daily-seller-report',run:processDailySellerReports,ms:60000,last:0}];
- const tick=async()=>{if(state.busy)return;state.busy=true;state.lastTick=new Date().toISOString();try{const now=Date.now(),due=jobs.filter(job=>now-job.last>=job.ms);const results=await Promise.allSettled(due.map(job=>{job.last=now;return job.run()}));results.forEach((result,i)=>{if(result.status==='rejected')console.error('[background '+due[i].name+']',result.reason instanceof Error?result.reason.message:'worker error')});if(results.every(result=>result.status==='fulfilled'))state.lastSuccess=new Date().toISOString()}catch(error){console.error('[sales-followup]',error instanceof Error?error.message:'worker error')}finally{state.busy=false}};
- const timer=setInterval(()=>void tick(),15000);timer.unref();void tick();
+ // Stagger periodic work and keep commercial timeouts independent of email
+ // delivery. Never start every pending job together after a slow database response.
+ const jobs=[{name:'sales',run:processIdleSalesRuns,ms:15000,lane:0},{name:'sales-health',run:reconcileSales,ms:300000,lane:0},{name:'agenda-email',run:processAgendaEmails,ms:15000,lane:1},{name:'assignment-email',run:processAssignmentEmails,ms:15000,lane:1},{name:'member-deletions',run:processMemberDeletions,ms:60000,lane:1},{name:'daily-seller-report',run:processDailySellerReports,ms:60000,lane:1}].map((job,i)=>({...job,next:Date.now()+i*2500,failures:0}));
+ const active=new Set<number>();
+ const tick=async()=>{
+  const now=Date.now();state.lastTick=new Date(now).toISOString();
+  for(const lane of [0,1]){
+   if(active.has(lane))continue;
+   const job=jobs.filter(j=>j.lane===lane&&j.next<=now).sort((a,b)=>a.next-b.next)[0];
+   if(!job)continue;
+   active.add(lane);state.busy=true;
+   void Promise.resolve().then(job.run).then(()=>{
+    job.failures=0;job.next=Math.max(now+job.ms,Date.now()+2000);state.lastSuccess=new Date().toISOString();
+   },(error:unknown)=>{
+    job.failures++;job.next=Date.now()+Math.min(300000,job.ms*2**Math.min(job.failures,5));
+    console.error('[background '+job.name+']',error instanceof Error?error.message:'worker error');
+   }).finally(()=>{active.delete(lane);state.busy=active.size>0;});
+  }
+ };
+ const timer=setInterval(()=>void tick(),2500);timer.unref();void tick();
 }
 
 
@@ -119,7 +136,8 @@ async function processAgendaEmails(){
  }
  const {data:jobs,error}=await db.from('agenda_email_outbox').select('*').eq('status','pending').lte('next_attempt_at',now).order('next_attempt_at').limit(10);
  if(error)throw new Error('Agenda email queue unavailable');
- await Promise.all((jobs??[]).map(async job=>{
+ const pending=jobs??[];
+ for(let i=0;i<pending.length;i+=2)await Promise.all(pending.slice(i,i+2).map(async job=>{
   const {data:claimed,error:ce}=await db.from('agenda_email_outbox').update({status:'sending',claimed_at:now,attempts:job.attempts+1}).eq('notification_id',job.notification_id).eq('status','pending').select('notification_id').maybeSingle();
   if(ce)throw new Error('Agenda email claim failed');
   if(!claimed)return;

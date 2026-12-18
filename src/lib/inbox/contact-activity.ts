@@ -12,26 +12,26 @@ export function useContactActivity(ids:string[],identity:string,enabled=true){
  const [snapshot,setSnapshot]=useState<{identity:string;data:Record<string,ContactActivity>}>({identity:"",data:{}});
  useEffect(()=>{
   if(!enabled||!identity||!key)return;
-  let cancelled=false,running=false,dirty=false,lastStarted=0;
+  let cancelled=false,running=false,dirty=false,lastStarted=0,failures=0;
   let timer:ReturnType<typeof setTimeout>|undefined;
   const controller=new AbortController();
   const schedule=()=>{
    if(cancelled)return;dirty=true;
    if(running||timer||document.visibilityState!=="visible")return;
-   timer=setTimeout(()=>{timer=undefined;void refresh();},Math.max(500,15000-(Date.now()-lastStarted)));
+   timer=setTimeout(()=>{timer=undefined;void refresh();},Math.max(500,30000-(Date.now()-lastStarted),failures?Math.min(90000,3000*2**Math.min(failures,5)):0));
   };
   const refresh=async()=>{
    if(cancelled||running||document.visibilityState!=="visible")return;
    running=true;dirty=false;lastStarted=Date.now();
-   try{const data=await loadContactActivity(key.split(","),controller.signal);if(!cancelled)setSnapshot({identity,data});}
-   catch{/* retain the last successful snapshot */}
+   try{const data=await loadContactActivity(key.split(","),controller.signal);if(!cancelled){setSnapshot({identity,data});failures=0;}}
+   catch{failures++;/* retain the last successful snapshot */}
    finally{running=false;if(dirty&&!cancelled)schedule();}
   };
   schedule();
-  const interval=setInterval(schedule,60000);
+  const interval=setInterval(schedule,120000);
   window.addEventListener("wacrm-agenda-changed",schedule);
   window.addEventListener("focus",schedule);
-  const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","messages","conversations","conversation_row","private_activity","advisor_tasks","agenda_row"].includes(t))schedule();};
+  const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","conversation_row","private_activity","advisor_tasks","agenda_row","messages","conversations"].includes(t))schedule();};
   window.addEventListener("wacrm:cache-change",changed);
   return()=>{cancelled=true;controller.abort();if(timer)clearTimeout(timer);clearInterval(interval);window.removeEventListener("wacrm-agenda-changed",schedule);window.removeEventListener("focus",schedule);window.removeEventListener("wacrm:cache-change",changed);};
  },[key,identity,enabled]);

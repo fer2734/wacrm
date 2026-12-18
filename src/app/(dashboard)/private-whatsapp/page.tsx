@@ -195,8 +195,8 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  }catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope,inbox.id]);
  const loadCrmMatches=useCallback(async()=>{if(!linked||!accountId||!user?.id||crmMatchesRunning.current)return;crmMatchesRunning.current=true;const ticket=++crmMatchesRequest.current;const scopeKey=accountId+":"+user.id+":"+inbox.id+":"+linked;try{const cache=legacyMatchesCache.current;const canonical=await db.rpc("private_wa_crm_stage_matches",{p_inbox:inbox.id});if(ticket!==crmMatchesRequest.current)return;if(canonical.error||!Array.isArray(canonical.data)){setCrmMatchesReady(false);return;}const update=(legacy:CRMMatch[])=>{const list=[...legacy,...canonical.data] as CRMMatch[];const next=Object.fromEntries(list.map(m=>[m.chat_id,m]));setCrmMatches(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setCrmMatchesReady(true);};update(cache?.scope===scopeKey?cache.rows:[]);if(canManageMembers&&(!cache||cache.scope!==scopeKey||Date.now()-cache.at>120000)){const legacy=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:null});if(ticket===crmMatchesRequest.current&&!legacy.error&&Array.isArray(legacy.data)){const rows=(legacy.data as CRMMatch[]).filter(m=>!m.conversation_id||!m.stage_id);legacyMatchesCache.current={scope:scopeKey,at:Date.now(),rows};update(rows);}}}catch{if(ticket===crmMatchesRequest.current)setCrmMatchesReady(false);}finally{crmMatchesRunning.current=false;}},[db,linked,accountId,user?.id,inbox.id,canManageMembers]);
  const loadCrmDetail=useCallback(async()=>{if(!selected||!linked)return;const id=selected;const {data,error}=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:id});if(!error&&currentChatRef.current===id){const next=(data as CRMMatch[]|null)?.[0]??null;setCrmDetail(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,linked,inbox.id]);
- useEffect(()=>{if(!chatsReady)return;void loadCrmMatches();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmMatches();};const timer=setInterval(refresh,45000);window.addEventListener("wacrm:sales-stage-changed",refresh);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};},[loadCrmMatches,chatsReady]);
- useEffect(()=>{setCrmDetail(null);setCrmNoteDraft(null);setCrmInfoDraft(null);void loadCrmDetail();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmDetail();};const timer=setInterval(refresh,60000);window.addEventListener("wacrm:contact-notes-changed",refresh);window.addEventListener("wacrm:sales-info-changed",refresh);window.addEventListener("wacrm:sales-stage-changed",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:contact-notes-changed",refresh);window.removeEventListener("wacrm:sales-info-changed",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);};},[loadCrmDetail]);
+ useEffect(()=>{if(!chatsReady)return;void loadCrmMatches();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmMatches();};const timer=setInterval(refresh,120000);window.addEventListener("wacrm:sales-stage-changed",refresh);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};},[loadCrmMatches,chatsReady]);
+ useEffect(()=>{setCrmDetail(null);setCrmNoteDraft(null);setCrmInfoDraft(null);void loadCrmDetail();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmDetail();};const timer=setInterval(refresh,120000);window.addEventListener("wacrm:contact-notes-changed",refresh);window.addEventListener("wacrm:sales-info-changed",refresh);window.addEventListener("wacrm:sales-stage-changed",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:contact-notes-changed",refresh);window.removeEventListener("wacrm:sales-info-changed",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);};},[loadCrmDetail]);
  useEffect(()=>{if(!menuChat)return;let live=true;setMenuDetail(null);setMenuLoading(true);void db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:menuChat.chat_id}).then(({data,error})=>{if(live){setMenuDetail(!error?(data as CRMMatch[]|null)?.[0]??null:null);setMenuLoading(false);if(error)toast.error("No se pudo comprobar el estado CRM");}});return()=>{live=false;};},[db,inbox.id,menuChat]);
  useEffect(()=>{if(!accountId||!user?.id)return;let live=true;const identity=accountId+":"+user.id;if(!canManageMembers)void db.rpc("can_transfer_own_crm").then(({data,error})=>{if(live)setTransferPermission(!error&&data===true?identity:null);});return()=>{live=false;};},[accountId,user?.id,canManageMembers,db]);
  useEffect(()=>{if(!transferChat||!accountId||!user?.id||!canTransfer)return;let live=true;setTransferLoading(true);setTransferError(false);setTargetAdvisor("");setTransferTargets([]);void (async()=>{try{const {data,error}=await db.from("profiles").select("user_id,full_name").eq("account_id",accountId).eq("account_role","agent").neq("user_id",user.id).order("full_name");if(error)throw error;if(live)setTransferTargets(data??[]);}catch{if(live)setTransferError(true);}finally{if(live)setTransferLoading(false);}})();return()=>{live=false;};},[transferChat,accountId,user?.id,canTransfer,db]);
@@ -219,37 +219,26 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus]);
  useEffect(()=>{void loadChats();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"){setNow(Date.now());if(!navigationLive()||++tick%8===0)void loadChats();}},15000);return()=>clearInterval(id);},[loadChats]);
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);
- useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},20000);return()=>clearInterval(id);},[loadNotes]);
- useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%12===0))void fetchMessages();},5000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
+ useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},120000);return()=>clearInterval(id);},[loadNotes]);
+ useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%4===0))void fetchMessages();},15000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
  useEffect(()=>{
- let disposed=false;const versions=new Map<string,number>();let retry:ReturnType<typeof setTimeout>|undefined,messageRetry:ReturnType<typeof setTimeout>|undefined;
+ let disposed=false;const versions=new Map<string,number>();let chatRefresh:ReturnType<typeof setTimeout>|undefined,messageRefresh:ReturnType<typeof setTimeout>|undefined,crmRefresh:ReturnType<typeof setTimeout>|undefined;
+ const queueChats=()=>{if(disposed||chatRefresh)return;chatRefresh=setTimeout(()=>{chatRefresh=undefined;if(chatLoadingRef.current){queueChats();return;}void loadChats();},500);};
+ const queueMessages=()=>{if(disposed||messageRefresh)return;messageRefresh=setTimeout(()=>{messageRefresh=undefined;if(messageLoadingRef.current){queueMessages();return;}void loadMessages();},500);};
+ const queueCrm=()=>{if(disposed||crmRefresh)return;crmRefresh=setTimeout(()=>{crmRefresh=undefined;if(crmMatchesRunning.current){queueCrm();return;}void loadCrmMatches();void loadCrmDetail();},2500);};
  const changed=(event:Event)=>{
   const c=(event as CustomEvent).detail,t=c?.table;
   if(c?.linkedNumber&&c.linkedNumber!==linked)return;
-  if(t==="*"||t==="private_wa_inboxes"){void loadChats();void loadMessages();void loadNotes();void loadCrmMatches();return;}
+  if(t==="*"||t==="private_wa_inboxes"){queueChats();queueMessages();void loadNotes();queueCrm();return;}
   if(t==="private_wa_chats"){
-   if(!c.chatId||!chatsReady){void loadChats();return;}
-   const id=String(c.chatId),version=(versions.get(id)??0)+1;versions.set(id,version);
-   if(c.op==="DELETE"){setChats(prev=>prev.filter(row=>row.chat_id!==id));if(currentChatRef.current===id){setSelected("");setMessages([]);}return;}
-   void (async()=>{try{
-    const {data,error}=await db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,wa_note_created_at,wa_note_modified_at,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at,bot_state").match({...scope,chat_id:id}).maybeSingle();
-    if(disposed||versions.get(id)!==version||linkedRef.current!==linked)return;
-    if(error)throw error;
-    setChats(prev=>{const next=prev.filter(row=>row.chat_id!==id);if(data)next.push(data as Chat);return next.sort((a,b)=>(b.last_message_at||"").localeCompare(a.last_message_at||"")||a.chat_id.localeCompare(b.chat_id));});
-   }catch{if(!disposed){if(retry)clearTimeout(retry);retry=setTimeout(()=>void loadChats(),1000);}}})();
+   if(c.op==="DELETE"&&c.chatId){const id=String(c.chatId);setChats(prev=>prev.filter(row=>row.chat_id!==id));if(currentChatRef.current===id){setSelected("");setMessages([]);}}
+   // The bridge has already marked dirty IDs. A single IN query can fetch
+   // many changed chats, rather than opening a request per message callback.
+   queueChats();
   }
   if(t==="private_wa_messages"&&(!c.chatId||c.chatId===currentChatRef.current)){
-   if(!c.messageId||!c.chatId||messageLoadingRef.current){if(messageRetry)clearTimeout(messageRetry);messageRetry=setTimeout(()=>void loadMessages(),700);}
-   else{
-    const chat=String(c.chatId),id=String(c.messageId),key="message:"+id,v=(versions.get(key)??0)+1;versions.set(key,v);
-    if(c.op==="DELETE"){setMessages(old=>old.filter(row=>row.message_id!==id));}
-    else void(async()=>{try{
-     const {data,error}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:chat}).eq("message_id",id).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).maybeSingle();
-     if(disposed||versions.get(key)!==v||currentChatRef.current!==chat||linkedRef.current!==linked)return;
-     if(error)throw error;
-     setMessages(old=>{const next=old.filter(row=>row.message_id!==id);if(data)next.push(data as Msg);return next.sort((a,b)=>a.sent_at.localeCompare(b.sent_at)||a.message_id.localeCompare(b.message_id)).slice(-limit);});
-    }catch{if(!disposed&&currentChatRef.current===chat)void loadMessages();}})();
-   }
+   if(c.op==="DELETE"&&c.messageId)setMessages(old=>old.filter(row=>row.message_id!==c.messageId));
+   queueMessages();
   }
   if(t==="private_wa_notes"&&(!c.chatId||c.chatId===currentChatRef.current)){
    if(!c.rowId||!c.chatId)void loadNotes();
@@ -258,11 +247,11 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
     else void(async()=>{try{const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:chat}).eq("id",id).maybeSingle();if(disposed||versions.get(key)!==v||currentChatRef.current!==chat||linkedRef.current!==linked)return;if(error)throw error;setPrivateNotes(old=>{const next=old.filter(row=>row.id!==id);if(data)next.push(data as PrivateNote);return next.sort((a,b)=>b.created_at.localeCompare(a.created_at));});}catch{if(!disposed&&currentChatRef.current===chat)void loadNotes();}})();
    }
   }
-  if(["contacts","conversations","deals","contact_stage_history"].includes(t))void loadCrmMatches();
+  if(["contacts","conversations","deals","contact_stage_history"].includes(t))queueCrm();
  };
  window.addEventListener("wacrm:cache-change",changed);
- return()=>{disposed=true;if(retry)clearTimeout(retry);if(messageRetry)clearTimeout(messageRetry);window.removeEventListener("wacrm:cache-change",changed);};
- },[db,scope,linked,chatsReady,limit,loadChats,loadMessages,loadNotes,loadCrmMatches]);
+ return()=>{disposed=true;if(chatRefresh)clearTimeout(chatRefresh);if(messageRefresh)clearTimeout(messageRefresh);if(crmRefresh)clearTimeout(crmRefresh);window.removeEventListener("wacrm:cache-change",changed);};
+ },[db,scope,linked,chatsReady,limit,loadChats,loadMessages,loadNotes,loadCrmMatches,loadCrmDetail]);
  useEffect(()=>{setSelected("");setMessages([]);setChats([]);setChatsReady(false);setCrmMatches({});setCrmMatchesReady(false);},[linked]);
  useEffect(()=>{const onBack=()=>{setSelected("");setMessages([]);};window.addEventListener("popstate",onBack);return()=>window.removeEventListener("popstate",onBack);},[]);
  useEffect(()=>{if(!selected&&listScroll.current)listScroll.current.scrollTop=listTop.current;},[selected]);

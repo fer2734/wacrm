@@ -36,8 +36,9 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
   return {catalog,dealResult,archiveResult};
  },[supabase,conversationId,accountId,user?.id]);
  useEffect(()=>{
-  let cancelled=false;let request=0;let retryTimer:ReturnType<typeof setTimeout>|undefined;
+  let cancelled=false,busy=false,dirty=false;let request=0,lastStarted=0;let eventTimer:ReturnType<typeof setTimeout>|undefined;let retryTimer:ReturnType<typeof setTimeout>|undefined;
   const sync=async(attempt=0)=>{
+   if(cancelled)return;if(busy){dirty=true;return;}busy=true;lastStarted=Date.now();
    if(retryTimer)clearTimeout(retryTimer);
    const ticket=++request;
    try {
@@ -48,21 +49,19 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
     const deal=dealResult.data?.[0];
     setStages(catalog.filter(s=>s.pipeline_id===deal?.pipeline_id));
     setStageId(deal?.stage_id??"");setReviewedAt(deal?.stage_reviewed_at??null);setFailed(false);setNow(Date.now());
-   }catch{if(!cancelled&&ticket===request){if(attempt===0){retryTimer=setTimeout(()=>void sync(1),500);}else setFailed(true);}}
-   finally{if(!cancelled&&ticket===request)setLoading(false);}
+   }catch{if(!cancelled&&ticket===request){if(attempt===0){retryTimer=setTimeout(()=>void sync(1),3000+Math.random()*2000);}else setFailed(true);}}
+   finally{busy=false;if(!cancelled&&ticket===request)setLoading(false);if(dirty&&!cancelled){dirty=false;if(retryTimer)clearTimeout(retryTimer);retryTimer=setTimeout(()=>void sync(),3000);}}
   };
-  const refresh=()=>{if(document.visibilityState==="visible")void sync();};
+  const refresh=()=>{if(document.visibilityState!=="visible"||eventTimer)return;eventTimer=setTimeout(()=>{eventTimer=undefined;void sync();},Math.max(300,5000-(Date.now()-lastStarted)));};
   void sync();
-  // The open conversation and its context menu can render this control simultaneously.
-  // A shared channel topic would attempt to register listeners on an already-subscribed channel.
-  const channel=reviewEnabled?supabase.channel("chat-stage-"+conversationId+"-"+instanceId):null;
-  if(channel){try{channel.on("postgres_changes",{event:"*",schema:"public",table:"deals",filter:"conversation_id=eq."+conversationId},refresh).subscribe();}catch(error){console.warn("Stage realtime unavailable; polling remains active",error);}}
-
-  const timer=window.setInterval(()=>{setNow(Date.now());refresh();},60000);
+  // Use the existing scoped broadcast signal; fallback is deliberately slow.
+  const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","deals","contact_stage_history","conversation_archives","pipeline_stages"].includes(t))refresh();};
+  window.addEventListener("wacrm:cache-change",changed);
+  const timer=window.setInterval(()=>{setNow(Date.now());refresh();},120000);
   document.addEventListener("visibilitychange",refresh);
   window.addEventListener("wacrm:sales-stage-changed",refresh);
   window.addEventListener("wacrm:conversation-archive-changed",refresh);
-  return()=>{cancelled=true;if(retryTimer)clearTimeout(retryTimer);clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("wacrm:conversation-archive-changed",refresh);if(channel)void supabase.removeChannel(channel);};
+  return()=>{cancelled=true;if(eventTimer)clearTimeout(eventTimer);if(retryTimer)clearTimeout(retryTimer);clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("wacrm:conversation-archive-changed",refresh);window.removeEventListener("wacrm:cache-change",changed);};
  },[load,supabase,conversationId,instanceId,reviewEnabled,retry]);
  const due=reviewEnabled&&canEdit&&archiveState?.id===conversationId&&!archiveState.archived&&needsStageReview(stages.find(s=>s.id===stageId)?.name,reviewedAt,now);
  async function changeStage(next:string){

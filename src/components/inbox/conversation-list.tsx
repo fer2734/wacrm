@@ -185,10 +185,11 @@ export function ConversationList({
     let pending = false;
     let rerun = false;
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    let failures=0,lastStarted=0;
 
     const refreshSalesStages = async () => {
       if (pending) { rerun = true; return; }
-      pending = true;
+      pending = true;lastStarted=Date.now();
       const version = ++request;
       try {
         const [deals, stages] = await Promise.all([
@@ -212,11 +213,11 @@ export function ConversationList({
         setSalesStages(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
         setStageOptions(previous => JSON.stringify(previous) === JSON.stringify(stages) ? previous : stages);
         setStageReady(true);
-        setStageError(false);
+        setStageError(false);failures=0;
       } catch (error) {
         if (cancelled || version !== request) return;
         console.error("Failed to load conversation sales stages",error);
-        setStageError(true);
+        setStageError(true);failures++;
       } finally {
         pending = false;
         if (rerun && !cancelled) { rerun = false; refresh(); }
@@ -226,20 +227,17 @@ export function ConversationList({
     const refresh = () => {
       if (cancelled || document.visibilityState !== "visible") return;
       if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, 900);
+      debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, Math.max(900, 5000-(Date.now()-lastStarted),failures?Math.min(60000,2000*2**Math.min(5,failures)):0));
     };
     if(seededStages.current!==accountId+":"+user.id+":"+conversationIdsKey)refresh();
     // The active conversation stage dispatches this event after a save.
     window.addEventListener("wacrm:sales-stage-changed", refresh);
     document.addEventListener("visibilitychange", refresh);
-    const channel = supabase
-      .channel(`inbox-sales-stages-${conversationIdsKey.slice(0, 20)}`)
-      .on("postgres_changes", {
-        event: "*", schema: "public", table: "deals", filter: "account_id=eq."+accountId,
-      }, refresh)
-      .subscribe();
-    // Also reconcile when the browser misses a realtime event.
-    const timer = window.setInterval(refresh, 60_000);
+    // Deals/history already emit authorized private broadcast invalidations.
+    // A second Postgres Changes subscription and frequent full scans are unnecessary.
+    const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","deals","contact_stage_history","pipeline_stages"].includes(t))refresh();};
+    window.addEventListener("wacrm:cache-change",changed);
+    const timer = window.setInterval(refresh, 120_000);
     return () => {
       cancelled = true;
       controller.abort();
@@ -247,7 +245,7 @@ export function ConversationList({
       window.clearInterval(timer);
       window.removeEventListener("wacrm:sales-stage-changed", refresh);
       document.removeEventListener("visibilitychange", refresh);
-      void supabase.removeChannel(channel);
+      window.removeEventListener("wacrm:cache-change",changed);
     };
   }, [conversationIdsKey,accountId,user?.id,paused]);
 
@@ -288,10 +286,18 @@ export function ConversationList({
         // inbox while serializing and hashing every row, even on a warm cache.
         // Stage labels are loaded separately by the existing realtime stage effect.
         const authorized=()=>{let q=supabase.from("conversations").select(CONVERSATION_SELECT).eq("account_id",accountId);if(accountRole==="agent")q=q.eq("assigned_agent_id",user.id);return q;};
-        const rows=await readSharedList<Conversation>({table:"conversations",key:"all",identity:accountId+":"+user.id,id:r=>r.id,sort:(a,b)=>(b.inbox_activity_at||"").localeCompare(a.inbox_activity_at||"")||a.id.localeCompare(b.id),signal:controller.signal,
+        const read=()=>readSharedList<Conversation>({table:"conversations",key:"all",identity:accountId+":"+user.id,id:r=>r.id,sort:(a,b)=>(b.inbox_activity_at||"").localeCompare(a.inbox_activity_at||"")||a.id.localeCompare(b.id),signal:controller.signal,
           full:async()=>{const result:Conversation[]=[];const size=500;for(let offset=0;;offset+=size){const {data,error}=await authorized().order("inbox_activity_at",{ascending:false,nullsFirst:false}).order("id").range(offset,offset+size-1).abortSignal(controller.signal);if(error)throw error;result.push(...normalizeConversations(data??[]));if(!data||data.length<size)break;}return result;},
           delta:async ids=>{const {data,error}=await authorized().in("id",ids).abortSignal(controller.signal);if(error)throw error;return normalizeConversations(data??[]);}
         });
+        let rows:Conversation[];
+        try{rows=await read();}catch(error){
+          if(controller.signal.aborted)throw error;
+          const code=typeof error==="object"&&error!==null&&"code" in error?String(error.code):"";
+          if(code&&!["57014","PGRST003","PGRST000","PGRST001","PGRST002"].includes(code))throw error;
+          await new Promise<void>(resolve=>setTimeout(resolve,3000+Math.random()*2000));
+          if(cancelled)return;rows=await read();
+        }
         if(cancelled)return;
         onConversationsLoadedRef.current(rows);
         setLoading(false);

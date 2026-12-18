@@ -2,15 +2,14 @@
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {NoteContent} from "./note-content";
 import {BotIntakeSummary} from "./bot-intake-summary";
-import {useCallback,useEffect,useRef,useState} from 'react';import {toast} from 'sonner';import {Phone,ExternalLink,Save,Copy} from 'lucide-react';
-import type {Contact,ContactNote} from '@/types';import {createClient} from '@/lib/supabase/client';import {useAuth} from '@/hooks/use-auth';import {useContactAliases} from '@/hooks/use-contact-aliases';import {Button} from '@/components/ui/button';import {Input} from '@/components/ui/input';import {Textarea} from '@/components/ui/textarea';import {TaskEditor,taskTitle,type AgendaTask} from '@/components/agenda/task-editor';
+import {useCallback,useState} from 'react';import {toast} from 'sonner';import {Phone,ExternalLink,Save,Copy} from 'lucide-react';
+import {useContactNotes} from '@/hooks/use-contact-notes';import {useSharedResource} from '@/hooks/use-shared-resource';import type {Contact} from '@/types';import {createClient} from '@/lib/supabase/client';import {useAuth} from '@/hooks/use-auth';import {useContactAliases} from '@/hooks/use-contact-aliases';import {Button} from '@/components/ui/button';import {Input} from '@/components/ui/input';import {Textarea} from '@/components/ui/textarea';import {TaskEditor,taskTitle,type AgendaTask} from '@/components/agenda/task-editor';
 export function ContactSidebar({contact,conversationId}:{contact:Contact|null;conversationId?:string}){return contact?<ContactDetails key={contact.id+":"+(conversationId??"")} contact={contact} conversationId={conversationId}/>:null}
-function ContactDetails({contact,conversationId}:{contact:Contact;conversationId?:string}){const {user,accountId}=useAuth();const {aliases,save}=useContactAliases();const [name,setName]=useState<string|null>(null);const [notes,setNotes]=useState<ContactNote[]>([]);const [note,setNote]=useState('');const [saving,setSaving]=useState(false);const [open,setOpen]=useState(false);const [editing,setEditing]=useState<AgendaTask|null>(null);const [tasks,setTasks]=useState<AgendaTask[]>([]);
+function ContactDetails({contact,conversationId}:{contact:Contact;conversationId?:string}){const {user,accountId}=useAuth();const {aliases,save}=useContactAliases();const [name,setName]=useState<string|null>(null);const {notes}=useContactNotes(contact.id);const [note,setNote]=useState('');const [saving,setSaving]=useState(false);const [open,setOpen]=useState(false);const [editing,setEditing]=useState<AgendaTask|null>(null);const [tasksOpen,setTasksOpen]=useState(false);
  const userId=user?.id;
- const loadingRef=useRef(false);
- const load=useCallback(async()=>{if(!userId||document.visibilityState!=='visible'||loadingRef.current)return;loadingRef.current=true;try{const client=createClient();const [nr,tr]=await Promise.all([client.from('contact_notes').select('*').eq('contact_id',contact.id).order('created_at',{ascending:false}),client.from('advisor_tasks').select('*').eq('contact_id',contact.id).eq('user_id',userId).order('completed').order('starts_at')]);if(nr.error)console.warn('Error sincronizando notas:',nr.error.message);else setNotes(nr.data??[]);if(!tr.error)setTasks(tr.data??[])}catch(error){console.warn('Error de sincronización del contacto',error)}finally{loadingRef.current=false}},[contact.id,userId]);
- useEffect(()=>{if(!userId)return;const client=createClient();const sync=()=>void load();sync();window.addEventListener('wacrm-agenda-changed',sync);window.addEventListener('wacrm:contact-notes-changed',sync);document.addEventListener('visibilitychange',sync);window.addEventListener('online',sync);const timer=window.setInterval(sync,20000);const channel=client.channel(`notes-${contact.id}`).on('postgres_changes',{event:'*',schema:'public',table:'contact_notes',filter:`contact_id=eq.${contact.id}`},sync).subscribe();return()=>{window.clearInterval(timer);window.removeEventListener('wacrm-agenda-changed',sync);window.removeEventListener('wacrm:contact-notes-changed',sync);document.removeEventListener('visibilitychange',sync);window.removeEventListener('online',sync);void client.removeChannel(channel)}},[load,userId,contact.id]);
- async function add(){if(!user||!accountId||!note.trim()||saving)return;setSaving(true);const {error}=await createClient().from('contact_notes').insert({user_id:user.id,account_id:accountId,contact_id:contact.id,note_text:note.trim()});setSaving(false);if(error)toast.error('No se pudo guardar la nota');else{setNote('');void load();window.dispatchEvent(new Event('wacrm:contact-notes-changed'));toast.success('Nota guardada')}}
+ const loadTasks=useCallback(async(signal:AbortSignal)=>{const {data,error}=await createClient().from('advisor_tasks').select('*').eq('account_id',accountId!).eq('contact_id',contact.id).eq('user_id',userId!).order('completed').order('starts_at').abortSignal(signal);if(error)throw error;return (data??[]) as AgendaTask[]},[accountId,contact.id,userId]);
+ const tasks=useSharedResource({key:tasksOpen&&accountId&&userId?JSON.stringify(['tasks',accountId,userId,contact.id]):'',load:loadTasks,events:['wacrm-agenda-changed'],tables:['agenda_row','advisor_tasks'],interval:120000}).data??[];
+ async function add(){if(!user||!accountId||!note.trim()||saving)return;setSaving(true);const {error}=await createClient().from('contact_notes').insert({user_id:user.id,account_id:accountId,contact_id:contact.id,note_text:note.trim()});setSaving(false);if(error)toast.error('No se pudo guardar la nota');else{setNote('');window.dispatchEvent(new Event('wacrm:contact-notes-changed'));toast.success('Nota guardada')}}
  const phone=(contact.phone??'').replace(/\D/g,'');
  const localPhone=displayLocalPhone(contact.phone);
  return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-2 text-xs">
@@ -25,7 +24,7 @@ function ContactDetails({contact,conversationId}:{contact:Contact;conversationId
   {notes.length===0?<p className="mt-1 text-[10px] text-muted-foreground">Sin notas anteriores.</p>:<div className="mt-1 max-h-28 space-y-0.5 overflow-y-auto border-t border-border/70 pr-1" aria-label="Notas guardadas">{notes.map(n=><article key={n.id} className="min-w-0 break-words border-b border-border/60 py-1 text-[11px] leading-tight last:border-0 [overflow-wrap:anywhere]"><time className="mb-0.5 block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(new Date(n.created_at))} · {historyTime.format(new Date(n.created_at))}</time><NoteContent value={n.note_text}/></article>)}</div>}
  </section>
 
- <details className="mt-1.5 shrink-0 rounded-lg border border-border p-1.5">
+ <details onToggle={event=>setTasksOpen(event.currentTarget.open)} className="mt-1.5 shrink-0 rounded-lg border border-border p-1.5">
  <summary className="cursor-pointer text-xs font-semibold">Datos del contacto y agenda</summary>
  <div className="mt-2">
   <label className="grid gap-1 text-xs">Nombre para mí<div className="flex min-w-0 gap-1"><Input value={name??aliases[contact.id]??''} placeholder={contact.name??'Nombre personalizado'} onChange={e=>setName(e.target.value)} className="min-h-9 text-xs" maxLength={180}/><Button variant="outline" size="icon-sm" aria-label="Guardar nombre para mí" onClick={()=>void save(contact.id,name??aliases[contact.id]??'').then(ok=>ok?toast.success('Nombre personal guardado'):toast.error('No se pudo guardar'))}><Save className="size-3"/></Button></div></label>
@@ -44,16 +43,10 @@ type StageHistoryRow={id:string;previous_stage:string|null;new_stage:string;chan
 const historyDate=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Salta',day:'2-digit',month:'2-digit',year:'numeric'});
 const historyTime=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Salta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function StageHistory({contactId}:{contactId:string}){
- const {accountId,user}=useAuth();const [rows,setRows]=useState<StageHistoryRow[]|null>(null),[failed,setFailed]=useState(false);
- useEffect(()=>{
-  if(!accountId||!user?.id)return;let alive=true,seq=0;const db=createClient();
-  const load=async()=>{if(document.visibilityState!=='visible')return;const ticket=++seq;try{
-   const {data,error}=await db.from('contact_stage_history').select('id,previous_stage,new_stage,changed_at,event_type,actor_name').eq('account_id',accountId).eq('contact_id',contactId).order('changed_at',{ascending:false}).order('id',{ascending:false}).limit(50);
-   if(!alive||ticket!==seq)return;if(error){setFailed(true);return;}setRows(data??[]);setFailed(false);
-  }catch{if(alive&&ticket===seq)setFailed(true)}};
-  const sync=()=>void load();sync();window.addEventListener('wacrm:sales-stage-changed',sync);window.addEventListener('focus',sync);document.addEventListener('visibilitychange',sync);const timer=window.setInterval(sync,10000);
-  return()=>{alive=false;window.clearInterval(timer);window.removeEventListener('wacrm:sales-stage-changed',sync);window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync)};
- },[accountId,user?.id,contactId]);
+ const {accountId,user,accountRole}=useAuth();
+ const load=useCallback(async(signal:AbortSignal)=>{const {data,error}=await createClient().from('contact_stage_history').select('id,previous_stage,new_stage,changed_at,event_type,actor_name').eq('account_id',accountId!).eq('contact_id',contactId).order('changed_at',{ascending:false}).order('id',{ascending:false}).limit(50).abortSignal(signal);if(error)throw error;return (data??[]) as StageHistoryRow[]},[accountId,contactId]);
+ const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['history',accountId,user.id,accountRole,contactId]):'',load,events:['wacrm:sales-stage-changed'],tables:['contact_stage_history'],interval:120000});
+ const rows=r.data??null,failed=!r.loading&&!rows;
  return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Historial de estados y derivaciones">
  <h4 className="mb-1 text-xs font-semibold">Historial de estados y derivaciones</h4>
  {failed&&<p className="text-[10px] text-muted-foreground">No se pudo actualizar el historial.</p>}

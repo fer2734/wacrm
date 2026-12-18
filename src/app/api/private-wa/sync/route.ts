@@ -20,6 +20,35 @@ export async function POST(req:Request){
  const v=JSON.parse(raw);
  if(!uuid(v.accountId)||!uuid(v.userId)||!uuid(v.inboxId)||!/^\d{8,18}$/.test(v.linkedNumber||""))return reply({error:"Invalid identity"},400);
  const db=supabaseAdmin(),scope={account_id:v.accountId,user_id:v.userId,linked_number:v.linkedNumber};
+ if(v.action==="batch"){
+ if(!chatId(v.chat?.chat_id)||!Array.isArray(v.messages)||v.messages.length>100)return reply({error:"Invalid batch"},400);
+ const c=v.chat;
+ // Ensure the chat exists without replacing local aliases, stages or notes.
+ const patch:Record<string,unknown>={};
+ if(typeof c.name==="string")patch.name=str(c.name,200);
+ if(typeof c.phone==="string"&&/^\d{8,18}$/.test(c.phone))patch.phone=c.phone;
+ if(typeof c.archived==="boolean")patch.archived=c.archived;
+ if(Number.isInteger(c.unread_count))patch.unread_count=Math.max(0,c.unread_count);
+ if(Array.isArray(c.labels))patch.labels=c.labels.slice(0,100).map((l:Record<string,unknown>)=>({id:str(l.id,80),name:str(l.name,120),color:/^#[0-9a-f]{6}$/i.test(String(l.color))?l.color:null}));
+ // Null also means the WhatsApp Business feature is unavailable; retain the last confirmed note.
+ if(typeof c.wa_note==="string"&&c.wa_note.trim()){
+  patch.wa_note=str(c.wa_note,10000);
+  if(typeof c.wa_note_id==="string")patch.wa_note_id=str(c.wa_note_id,250)||null;
+  if("wa_note_created_at" in c)patch.wa_note_created_at=date(c.wa_note_created_at);
+  if("wa_note_modified_at" in c)patch.wa_note_modified_at=date(c.wa_note_modified_at);
+ }
+ const validRows=v.messages.filter((m:Record<string,unknown>)=>str(m.message_id,250)&&date(m.sent_at)).map((m:Record<string,unknown>)=>({message_id:str(m.message_id,250),from_me:m.from_me===true,body:str(m.body,20000),kind:str(m.kind,40)||"chat",has_media:m.has_media===true,sent_at:date(m.sent_at)}));
+ if(validRows.length!==v.messages.length)return reply({error:"Invalid messages"},400);
+ const rows=validRows.filter((m:{kind:string})=>!isPrivateInternalEvent(m.kind));
+ // The validated metadata, deduplicated messages, cursor and preview commit
+ // together under the live inbox membership check in PostgreSQL.
+ const {data:accepted,error}=await db.rpc("valle_private_batch_v1",{
+  p_account:v.accountId,p_user:v.userId,p_inbox:v.inboxId,p_number:v.linkedNumber,p_chat:c.chat_id,
+  p_patch:patch,p_rows:rows,p_cursor_id:str(v.cursor?.id,250)||null,p_cursor_at:date(v.cursor?.at)
+ });
+ if(error)return reply({error:"Batch write unavailable"},503);
+ return accepted===true?reply({ok:true}):reply({error:"Unknown inbox or wrong number"},403);
+ }
  // Keep authorization live on every signed callback. Never cache membership.
  const {data:inbox,error:scopeError}=await db.rpc("valle_sync_scope_v1",{
   p_account:v.accountId,p_user:v.userId,p_inbox:v.inboxId,
@@ -91,42 +120,6 @@ export async function POST(req:Request){
   }
   return reply({saved:true,revision:updated.bot_revision});
  }
- if(v.action!=="batch"||!chatId(v.chat?.chat_id)||!Array.isArray(v.messages)||v.messages.length>100)return reply({error:"Invalid batch"},400);
- const c=v.chat;const key={...scope,chat_id:c.chat_id};
- // Ensure the chat exists without replacing local aliases, stages or notes.
- const patch:Record<string,unknown>={...key};
- if(typeof c.name==="string")patch.name=str(c.name,200);
- if(typeof c.phone==="string"&&/^\d{8,18}$/.test(c.phone))patch.phone=c.phone;
- if(typeof c.archived==="boolean")patch.archived=c.archived;
- if(Number.isInteger(c.unread_count))patch.unread_count=Math.max(0,c.unread_count);
- if(Array.isArray(c.labels))patch.labels=c.labels.slice(0,100).map((l:Record<string,unknown>)=>({id:str(l.id,80),name:str(l.name,120),color:/^#[0-9a-f]{6}$/i.test(String(l.color))?l.color:null}));
- // Null also means the WhatsApp Business feature is unavailable; retain the last confirmed note.
- if(typeof c.wa_note==="string"&&c.wa_note.trim()){
-  patch.wa_note=str(c.wa_note,10000);
-  if(typeof c.wa_note_id==="string")patch.wa_note_id=str(c.wa_note_id,250)||null;
-  if("wa_note_created_at" in c)patch.wa_note_created_at=date(c.wa_note_created_at);
-  if("wa_note_modified_at" in c)patch.wa_note_modified_at=date(c.wa_note_modified_at);
- }
- const {data:existing,error:lookup}=await db.from("private_wa_chats").select("name,phone,archived,unread_count,labels,wa_note,wa_note_id,wa_note_created_at,wa_note_modified_at,last_message,last_message_at,sync_cursor,sync_cursor_at").match(key).maybeSingle();
- if(lookup)return reply({error:"Chat lookup failed"},500);
- if(!existing){
-  const {error}=await db.from("private_wa_chats").upsert(patch,{onConflict:"account_id,user_id,linked_number,chat_id",ignoreDuplicates:true});
-  if(error)return reply({error:"Chat write failed"},500);
- }else{
-  const current=existing as Record<string,unknown>;
-  const changed=Object.fromEntries(Object.entries(patch).filter(([k,val])=>!(k in key)&&JSON.stringify(current[k])!==JSON.stringify(val)));
-  if(Object.keys(changed).length){const {error}=await db.from("private_wa_chats").update(changed).match(key);if(error)return reply({error:"Chat write failed"},500);}
- }
- const validRows=v.messages.filter((m:Record<string,unknown>)=>str(m.message_id,250)&&date(m.sent_at)).map((m:Record<string,unknown>)=>({...key,message_id:str(m.message_id,250),from_me:m.from_me===true,body:str(m.body,20000),kind:str(m.kind,40)||"chat",has_media:m.has_media===true,sent_at:date(m.sent_at)}));
- if(validRows.length!==v.messages.length)return reply({error:"Invalid messages"},400);
- const rows=validRows.filter((m:{kind:string})=>!isPrivateInternalEvent(m.kind));
- if(rows.length){const {error}=await db.from("private_wa_messages").upsert(rows,{onConflict:"account_id,user_id,linked_number,chat_id,message_id",ignoreDuplicates:true});if(error)return reply({error:"Message write failed"},500);}
- const {data:latest,error:le}=await db.from("private_wa_messages").select("body,kind,sent_at").match(key).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(1).maybeSingle();
- if(le)return reply({error:"Message lookup failed"},500);
- if(latest&&(!existing||date(existing.last_message_at)!==date(latest.sent_at)||existing.last_message!==(latest.body||latest.kind))){const {error}=await db.from("private_wa_chats").update({last_message:latest.body||latest.kind,last_message_at:latest.sent_at}).match(key).or("last_message_at.is.null,last_message_at.lte."+latest.sent_at);if(error)return reply({error:"Chat timestamp failed"},500);}
- if(v.cursor&&str(v.cursor.id,250)&&date(v.cursor.at)&&(!existing||existing.sync_cursor!==str(v.cursor.id,250)||date(existing.sync_cursor_at)!==date(v.cursor.at))){
-  const {error}=await db.from("private_wa_chats").update({sync_cursor:str(v.cursor.id,250),sync_cursor_at:date(v.cursor.at)}).match(key).or("sync_cursor_at.is.null,sync_cursor_at.lte."+date(v.cursor.at));if(error)return reply({error:"Cursor write failed"},500);
- }
- return reply({ok:true});
+ return reply({error:"Invalid action"},400);
  }catch{return reply({error:"Sync failed"},500);}
 }

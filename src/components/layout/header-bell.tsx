@@ -19,9 +19,9 @@ export function HeaderAgenda(){
  const {user,accountId}=useAuth(),userId=user?.id;
  const [result,setResult]=useState<{key:string;count:number}|null>(null);
  const key=accountId+":"+userId;
- useEffect(()=>{if(!accountId||!userId)return;let cancelled=false,version=0;const db=createClient();
- const load=async()=>{const seq=++version;const {count,error}=await db.from("advisor_tasks").select("id",{count:"exact",head:true}).eq("account_id",accountId).eq("user_id",userId).eq("completed",false);if(!cancelled&&!error&&seq===version)setResult({key,count:count??0});};
- const sync=()=>void load();sync();window.addEventListener("wacrm-agenda-changed",sync);window.addEventListener("focus",sync);const timer=window.setInterval(()=>{if(document.visibilityState==="visible")sync()},60000);
+ useEffect(()=>{if(!accountId||!userId)return;let cancelled=false,version=0,busy=false;const db=createClient();
+ const load=async()=>{if(busy||cancelled||document.visibilityState!=="visible")return;busy=true;try{const seq=++version;const {count,error}=await db.from("advisor_tasks").select("id",{count:"exact",head:true}).eq("account_id",accountId).eq("user_id",userId).eq("completed",false);if(!cancelled&&!error&&seq===version)setResult({key,count:count??0});}finally{busy=false;}};
+ const sync=()=>void load();sync();window.addEventListener("wacrm-agenda-changed",sync);window.addEventListener("focus",sync);const timer=window.setInterval(()=>{if(document.visibilityState==="visible")sync()},120000);
  return()=>{cancelled=true;window.clearInterval(timer);window.removeEventListener("wacrm-agenda-changed",sync);window.removeEventListener("focus",sync)};
  },[accountId,userId,key]);
  const count=result?.key===key?result.count:0;

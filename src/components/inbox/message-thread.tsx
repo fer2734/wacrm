@@ -378,7 +378,7 @@ export function MessageThread({
           const request=new AbortController();
           const cancel=()=>request.abort();
           controller.signal.addEventListener("abort",cancel,{once:true});
-          const timeout=setTimeout(cancel,8000);
+          const timeout=setTimeout(cancel,20000);
           try{
             const {data,error}=await supabase.from("messages").select("*")
               .eq("conversation_id",conversationId)
@@ -395,7 +395,7 @@ export function MessageThread({
           }catch(error){
             if(cancelled)return;
             if(attempt===1){console.error("Failed to fetch messages:",error);setFailedThread(conversationId);}
-            else await new Promise<void>(resolve=>setTimeout(resolve,350));
+            else await new Promise<void>(resolve=>setTimeout(resolve,3000+Math.random()*2000));
           }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",cancel);}
         }
       }finally{if(!cancelled)setLoading(false);}

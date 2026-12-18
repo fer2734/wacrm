@@ -8,6 +8,7 @@ import WA from 'whatsapp-web.js';
 import {createMediaCache} from './media-cache.mjs';
 import {createPrivateBot} from './commercial-runner.mjs';
 import {createSyncQueue} from './sync-queue.mjs';
+import {createCallbackQueue} from './callback-queue.mjs';
 const {Client,LocalAuth,MessageMedia}=WA;
 // Keep the profile on unexpected library logout; explicit user logout remains supported.
 class PersistentLocalAuth extends LocalAuth {
@@ -64,12 +65,15 @@ const human=m=>!!m&&!internalKinds.has(m.type);
 const date=t=>new Date(Number(t)*1000).toISOString();
 const idOf=o=>o?._serialized||o?.id?._serialized||'';
 function msg(m){return {message_id:idOf(m.id),body:m.body||'',kind:m.type||'chat',from_me:!!m.fromMe,has_media:!!m.hasMedia,sent_at:date(m.timestamp)};}
-async function callback(s,payload){
+const callbackQueue=createCallbackQueue();
+async function callback(s,payload,background=false){
+ return callbackQueue.run(async()=>{
  if(!s.phone||s.closed)throw Error('Session unavailable');
  const raw=JSON.stringify({...payload,accountId:s.account,userId:s.user,inboxId:s.inbox,linkedNumber:s.phone});
  const result=await fetch(callbackURL,{method:'POST',headers:{'content-type':'application/json','x-valle-signature':crypto.createHmac('sha256',callbackSecret).update(raw).digest('hex')},body:raw,signal:AbortSignal.timeout(25000)});
  if(!result.ok)throw Error('Private sync '+result.status);
  return result.json();
+ },background||['health','cursors','bot-list'].includes(payload.action));
 }
 function noteDate(value){
  if(value===null||value===undefined||value==='')return null;
@@ -105,7 +109,7 @@ async function refreshCustomerNotes(s,chats){
    if(!note)continue;
    const hash=crypto.createHash('sha256').update(JSON.stringify(note)).digest('hex');
    if(fingerprint.get(id)===hash)continue;
-   await callback(s,{action:'batch',chat:{chat_id:id,...note},messages:[]});
+   await callback(s,{action:'batch',chat:{chat_id:id,...note},messages:[]},true);
    fingerprint.set(id,hash);
   }catch{
    // Do not interrupt messaging on an unavailable feature or browser timeout.
@@ -140,12 +144,12 @@ function archiveRecentMedia(s,chatId,messages){
   }).catch(()=>{}).finally(()=>{s.mediaPending--;});
  }
 }
-async function write(s,chat,messages=[],cursor=null,extra=false){
+async function write(s,chat,messages=[],cursor=null,extra=false,background=false){
  const c=await metadata(s,chat,extra);
  if(!validChat(c.chat_id))return;
  const rows=messages.filter(m=>human(m)&&m.id&&m.timestamp).map(msg).filter(m=>m.message_id);
- for(let i=0;i<rows.length;i+=50)await callback(s,{action:'batch',chat:c,messages:rows.slice(i,i+50)});
- if(!rows.length||cursor)await callback(s,{action:'batch',chat:c,messages:[],...(cursor?{cursor}: {})});
+ for(let i=0;i<rows.length;i+=50)await callback(s,{action:'batch',chat:c,messages:rows.slice(i,i+50),...(cursor&&i+50>=rows.length?{cursor}:{})},background);
+ if(!rows.length)await callback(s,{action:'batch',chat:c,messages:[],...(cursor?{cursor}: {})},background);
  archiveRecentMedia(s,c.chat_id,messages.filter(human).slice(-12));
 }
 async function cursors(s){
@@ -173,7 +177,7 @@ async function syncNow(s,backfill=false){
   for(const chat of chats){
    if(s.closed||s.status!=='connected')break;
    const old=known.get(idOf(chat.id)),last=chat.lastMessage,lastId=idOf(last?.id);
-   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){if(s.recover)await write(s,chat,[],null,true);if((chat.unreadCount>0||s.recover)&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
+   if(!backfill&&old?.sync_cursor&&lastId===old.sync_cursor){if(s.recover)await write(s,chat,[],null,true,true);if((chat.unreadCount>0||s.recover)&&last&&!last.fromMe){const recent=(await chat.fetchMessages({limit:10})).filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}continue;}
    let limit=backfill?2500:old?.sync_cursor?30:250,messages=await chat.fetchMessages({limit});
    while(!backfill&&old?.sync_cursor&&!messages.some(m=>idOf(m.id)===old.sync_cursor)&&messages.length>=limit&&limit<1000){
     limit=Math.min(limit*2,1000);messages=await chat.fetchMessages({limit});
@@ -183,7 +187,7 @@ async function syncNow(s,backfill=false){
    const fresh=backfill?messages:idx>=0?messages.slice(idx+1):messages;
    if((backfill||!old?.sync_cursor||idx<0)&&messages.length>=limit)s.historyLimited=true;
    const tail=messages.at(-1);
-   await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true);
+   await write(s,chat,fresh,tail?{id:idOf(tail.id),at:date(tail.timestamp)}:null,true,true);
    if(!backfill&&(chat.unreadCount>0||s.recover||fresh.some(m=>human(m)&&!m.fromMe))){const recent=messages.filter(human);if(recent.length){await queueRecovery(s,chat,recent.some(m=>m.fromMe)?recent.at(-1):recent[0]);}}
   }
   if(s.status==='connected'){s.recover=false;s.lastSyncAt=new Date().toISOString();await refreshCustomerNotes(s,chats);s.syncFailures=0;s.syncRetryAt=0;}
@@ -361,7 +365,7 @@ http.createServer(async(req,res)=>{
  if(!validChat(body.chatId))return response(res,400,{error:'Chat inválido'});
  const chat=await s.client.getChatById(body.chatId);
  if(!chat||chat.isLocked)return response(res,404,{error:'Chat no disponible'});
- if(action==='archive'){if(body.archived)await bot.cancel(s,chat,'archived').catch(()=>{});await (body.archived?chat.archive():chat.unarchive());await write(s,chat,[],null,true);return response(res,200,{ok:true});}
+ if(action==='archive'){if(body.archived)await bot.cancel(s,chat,'archived').catch(()=>{});await (body.archived?chat.archive():chat.unarchive());await write(s,chat,[],null,true,true);return response(res,200,{ok:true});}
  if(action==='read'){await chat.sendSeen();await write(s,chat,[],null,false);return response(res,200,{ok:true});}
  if(action==='send'){
   await bot.cancel(s,chat).catch(()=>{});
