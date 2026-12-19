@@ -154,6 +154,44 @@ export function ConversationList({
   }, [user?.id,accountId,archiveBusy]);
 
   const [search, setSearch] = useState("");
+  const searchQuery = search.trim().toLowerCase();
+  const summarySearchKey =
+    accountId && user?.id && accountRole && searchQuery.length >= 2 && searchQuery.length <= 200
+      ? JSON.stringify([accountId, user.id, accountRole, searchQuery])
+      : "";
+  const [summarySearch, setSummarySearch] = useState<{
+    key: string;
+    ids: Set<string>;
+    error: boolean;
+  } | null>(null);
+  const summaryMatches = summarySearchKey && summarySearch?.key === summarySearchKey
+    ? summarySearch : null;
+
+  // Search only on demand. Preserve the instant local results and cancel
+  // obsolete queries when the advisor changes the text or leaves the inbox.
+  useEffect(() => {
+    if (paused || !summarySearchKey || !accountId) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data, error } = await createClient()
+          .rpc("search_conversation_bot_summary", { p_account_id: accountId, p_query: searchQuery })
+          .abortSignal(controller.signal);
+        if (controller.signal.aborted) return;
+        if (error) throw error;
+        const ids = Array.isArray(data) ? data.filter((id): id is string => typeof id === "string") : [];
+        setSummarySearch({ key: summarySearchKey, ids: new Set(ids), error: false });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        console.error("Could not search bot summary:", error);
+        setSummarySearch({ key: summarySearchKey, ids: new Set(), error: true });
+      }
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [paused, summarySearchKey, accountId, searchQuery, resyncToken]);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -381,18 +419,18 @@ export function ConversationList({
       );
     }
 
-    if (search.trim()) {
-      const q = search.toLowerCase();
+    if (searchQuery) {
+      const q = searchQuery;
       result = result.filter((c) => {
         const name = ((c.contact?.id && aliases[c.contact.id]) || c.contact?.name || "").toLowerCase();
         const phone = c.contact?.phone?.toLowerCase() ?? "";
         const lastMsg = c.last_message_text?.toLowerCase() ?? "";
-        return name.includes(q) || phone.includes(q) || lastMsg.includes(q);
+        return name.includes(q) || phone.includes(q) || lastMsg.includes(q) || !!summaryMatches?.ids.has(c.id);
       });
     }
 
     return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (showArchives || !reviewOnly || reviewIds.has(conv.id))).sort((a,b)=>activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
-  }, [conversations, search, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
+  }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -446,11 +484,14 @@ export function ConversationList({
           <Input
             value={search}
             onChange={handleSearchChange}
-            placeholder={t("searchPlaceholder")}
+            placeholder="Nombre, teléfono o resumen BOT"
+            aria-label="Buscar conversaciones y resumen del bot"
             className="border-border bg-muted pl-9 pr-10 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
           />
           {search && <button type="button" aria-label="Limpiar búsqueda" title="Limpiar búsqueda" onClick={()=>setSearch("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-7 items-center justify-center rounded-full bg-muted-foreground/15 text-muted-foreground hover:bg-muted-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"><X className="size-4" aria-hidden="true"/></button>}
         </div>
+        {summarySearchKey && !summaryMatches && <p role="status" className="text-[11px] text-muted-foreground">Buscando en resumen del BOT…</p>}
+        {summaryMatches?.error && <p role="status" className="text-[11px] text-destructive">No se pudo buscar en el resumen del BOT. Los resultados básicos siguen disponibles.</p>}
 
         <div className="flex min-w-0 items-center gap-1.5">
           <ListFilter className={cn("size-4 shrink-0",stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all")?"text-primary":"text-muted-foreground")} aria-hidden="true"/>
@@ -619,7 +660,7 @@ export function ConversationList({
           </div>
         ) : filtered.length === 0 ? (
           <div className="px-4 py-12 text-center">
-            <p className="text-sm text-muted-foreground">{stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all") ? "No hay conversaciones que coincidan con los filtros." : showArchives ? "No hay chats archivados" : t("noConversations")}</p>
+            <p className="text-sm text-muted-foreground">{summarySearchKey && !summaryMatches ? "Buscando coincidencias…" : searchQuery && summaryMatches?.error ? "No se encontraron coincidencias básicas." : searchQuery ? "No se encontraron coincidencias." : stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all") ? "No hay conversaciones que coincidan con los filtros." : showArchives ? "No hay chats archivados" : t("noConversations")}</p>
           </div>
         ) : (
           <div className="flex flex-col">
