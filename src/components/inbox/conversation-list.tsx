@@ -1,4 +1,5 @@
 "use client";
+import {MonthFilter,MonthTag,useMonths,refKey,query,matchesMonth} from "@/components/inbox/sales-month";
 import {ChatOrder,compareDate} from "@/components/inbox/chat-order";
 import {readSharedList} from "@/lib/supabase/shared-list-cache";
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
@@ -76,6 +77,8 @@ export function ConversationList({
   const t = useTranslations("Inbox.conversationList");
   const {aliases}=useContactAliases();
   const {user, accountId, canManageMembers, accountRole} = useAuth();
+  const monthMap=useMonths();
+  const [month,setMonth]=useState("all");
   const [stageFilter, setStageFilter] = useState("all");
   const [assigneeFilter, setAssigneeFilter] = useState("all");
   const [stageOptions, setStageOptions] = useState<SalesStageLabel[]>([]);
@@ -386,10 +389,20 @@ export function ConversationList({
   }, [tags]);
 
   const [order,setOrder]=useState("");
+  useEffect(()=>{
+    if(query("matrix")==="1"){
+     setMonth(query("month","all"));setStageFilter(query("stage","all"));setAssigneeFilter(query("seller","all"));setOrder(query("order","stage-"));setSearch(query("q"));
+    }
+  },[]);
+  useEffect(()=>{
+   if(query("matrix")!=="1")return;
+   const id=setTimeout(()=>{const u=new URL(location.href);for(const [k,v] of Object.entries({stage:stageFilter,seller:assigneeFilter,month,order,q:search}))u.searchParams.set(k,v);history.replaceState(history.state,"",u)},250);
+   return()=>clearTimeout(id);
+  },[stageFilter,assigneeFilter,month,order,search]);
   const filtered = useMemo(() => {
     let result = conversations;
     if(accountRole==="agent") result=result.filter(c=>c.assigned_agent_id===user?.id);
-    result=result.filter(c=>matchesSalesFilters(salesStages[c.id]?.id,c.assigned_agent_id,stageFilter,canManageMembers?assigneeFilter:"all"));
+    result=result.filter(c=>matchesMonth(month,monthMap[refKey(c.contact_id)])&&matchesSalesFilters(salesStages[c.id]?.id,c.assigned_agent_id,stageFilter,canManageMembers?assigneeFilter:"all"));
 
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
@@ -412,7 +425,7 @@ export function ConversationList({
     }
 
     return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id))).sort((a,b)=>compareDate(order,order.startsWith("stage")?salesStages[a.id]?.reviewedAt:a.first_inbound_at,order.startsWith("stage")?salesStages[b.id]?.reviewedAt:b.first_inbound_at)||activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
-  }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,order,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
+  }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,order,monthMap,month,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -476,7 +489,7 @@ export function ConversationList({
             <option value="none">Sin asignar</option>
             {Object.entries(assigneeNames).sort((a,b)=>a[1].localeCompare(b[1],"es")).map(([id,name])=><option key={id} value={id}>{name}</option>)}
           </select>}
-          {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<button type="button" onClick={()=>{setStageFilter("all");setAssigneeFilter("all");}} title="Limpiar filtros comerciales" aria-label="Limpiar filtros comerciales" className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground"><X className="size-4"/></button>}
+          {(stageFilter!=="all"||(canManageMembers&&assigneeFilter!=="all"))&&<button type="button" onClick={()=>{setStageFilter("all");setAssigneeFilter("all");setMonth("all");}} title="Limpiar filtros comerciales" aria-label="Limpiar filtros comerciales" className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground"><X className="size-4"/></button>}
         </div>
         {stageError&&<p role="status" className="text-[11px] text-muted-foreground">No se pudieron actualizar las etapas.</p>}
         
@@ -488,7 +501,7 @@ export function ConversationList({
             {showArchives ? "Volver a chats" : "Archivados"}
             {!showArchives && archivedIds.size > 0 && <span className="rounded-full bg-muted px-1.5 text-[10px]">{archivedIds.size}</span>}
           </button>
-          <ChatOrder value={order} change={setOrder}/>
+          <MonthFilter value={month} change={setMonth} values={monthMap}/><ChatOrder value={order} change={setOrder}/>
           {tags.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -638,7 +651,7 @@ export function ConversationList({
               <ConversationItem
                 key={conv.id}
                 conversation={conv}
-                salesStage={salesStages[conv.id]}
+                salesStage={salesStages[conv.id]} month={monthMap[refKey(conv.contact_id)]}
                 contactActivity={activity[conv.id]}
                 assigneeName={canManageMembers ? (conv.assigned_agent_id ? assigneeNames[conv.assigned_agent_id] || 'Asesor asignado' : 'Sin asignar') : undefined}
                 isActive={conv.id === activeConversationId}
@@ -657,7 +670,7 @@ export function ConversationList({
           <DialogHeader><DialogTitle>Opciones del chat</DialogTitle></DialogHeader>
           <p className="truncate text-sm font-medium text-foreground">{displayPhone(menuConversation?.contact?.name || menuConversation?.contact?.phone) || "Cliente"}</p>
           {menuConversation?.contact&&menuConversation.assigned_agent_id===user?.id&&<button type="button" className="rounded-md border px-3 py-2 text-xs" onClick={()=>{const c=menuConversation?.contact;if(!c)return;setAgendaContact({id:c.id,name:c.name,phone:c.phone});setMenuConversation(null);}}>Agendar seguimiento</button>}
-          {menuConversation && canSend && <ConversationStage key={"menu-"+menuConversation.id} conversationId={menuConversation.id} reviewEnabled={false}/>}
+          {menuConversation && canSend && <ConversationStage key={"menu-"+menuConversation.id} contactId={menuConversation.contact_id} conversationId={menuConversation.id} reviewEnabled={false}/>}
           {canSend&&user?.id&&menuConversation?.assigned_agent_id===user.id&&/^\d{10,15}$/.test(menuConversation?.contact?.phone?.replace(/\D/g,"")||"")&&<div className="space-y-1">
             <button type="button" disabled={privateLoading} className="min-h-11 w-full rounded-lg border border-primary/30 px-3 text-sm font-semibold text-primary hover:bg-muted disabled:opacity-50" onClick={()=>void choosePrivate()}>{privateLoading?"Cargando tus WhatsApp…":"Abrir en WhatsApp privado"}</button>
             {privateChoices.length>1&&<div className="space-y-1"><p className="text-xs text-muted-foreground">Elegí desde qué número responder:</p>{privateChoices.map(i=><button key={i.id} type="button" className="block w-full rounded border px-2 py-2 text-left text-xs hover:bg-muted" onClick={()=>goPrivate(i.id)}>{i.name} · +{i.linked_number}</button>)}</div>}
@@ -677,6 +690,7 @@ export function ConversationList({
 }
 
 interface ConversationItemProps {
+  month?:string;
   conversation: Conversation;
   salesStage?: SalesStageLabel;
   contactActivity?: ContactActivity;
@@ -688,7 +702,7 @@ interface ConversationItemProps {
   t: ReturnType<typeof useTranslations>;
 }
 
-function ConversationItem({
+function ConversationItem({month,
   conversation,
   salesStage,
   contactActivity,
@@ -741,7 +755,7 @@ function ConversationItem({
       <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} preview={messagePreview(conversation.last_message_text ?? null)||t("noMessagesYet")} unread={conversation.unread_count}
         messageAt={lastMessageAt} stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={contactActivity?.next_followup_at}
         nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
-        <ChatListStage name={salesStage?.name??"Sin estado"}/>
+        <ChatListStage name={salesStage?.name??"Sin estado"}/><MonthTag m={month} s={salesStage?.name}/>
         {assigneeName&&<span className="max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] font-medium" title={assigneeName}>{assigneeName}</span>}
         {!assigneeName&&!conversation.assigned_agent_id&&conversation.status!=="closed"&&<span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">{t("filterUnassigned")}</span>}
       </ChatListContent>

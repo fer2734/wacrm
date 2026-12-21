@@ -1,0 +1,65 @@
+"use client";
+import {useEffect,useState} from "react";
+import {History,PhoneCall,Copy,Check} from "lucide-react";
+import {toast} from "sonner";
+import {useAuth} from "@/hooks/use-auth";
+import {createClient} from "@/lib/supabase/client";
+import {Dialog,DialogContent,DialogHeader,DialogTitle} from "@/components/ui/dialog";
+export const names=["Nuevo","Sin respuesta","Contactado","Propuesta enviada","Interesado","Entrevista pactada","Próximo a cierre","Venta cerrada","Seguimiento futuro","No interesado","Sin contacto efectivo"];
+export const refKey=(cid?:string|null,line?:string,chat?:string)=>cid?"c:"+cid:"p:"+line+":"+chat;
+export const query=(k:string,f="")=>typeof window==="undefined"?f:new URLSearchParams(location.search).get(k)??f;
+export function months(now=new Date()){
+ const d=new Date(now.getTime()-10800000);
+ return Array.from({length:13},(_,i)=>new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+i,1)).toISOString().slice(0,7));
+}
+export function monthName(m:string){return m?["ENE","FEB","MAR","ABR","MAY","JUN","JUL","AGO","SEP","OCT","NOV","DIC"][Number(m.slice(5))-1]+" "+m.slice(0,4):"Sin definir"}
+export function matchesMonth(filter:string,m?:string){return !filter||filter==="all"||(filter==="none"?!m:filter===m)}
+type MapM=Record<string,string>;
+export function useMonths(){
+ const {accountId,user}=useAuth();
+ const [values,set]=useState<MapM>({});
+ useEffect(()=>{
+  if(!accountId||!user)return;
+  let live=true,version=0;
+  const refresh=async()=>{const v=++version;const {data,error}=await createClient().rpc("valle_months",{p_account:accountId});if(live&&v===version&&!error)set(data||{})};
+  const change=(e:Event)=>{const {key,m}= (e as CustomEvent).detail;version++;set(o=>({...o,[key]:m}))};
+  void refresh();const id=setInterval(()=>{if(!document.hidden)void refresh()},90000);window.addEventListener("focus",refresh);window.addEventListener("valle-month",change);
+  return()=>{live=false;clearInterval(id);window.removeEventListener("focus",refresh);window.removeEventListener("valle-month",change)}
+ },[accountId,user?.id]);
+ return values;
+}
+export function MonthFilter({value,change,values}:{value:string;change:(s:string)=>void;values:MapM}){
+ return <select className="h-7 min-w-0 rounded border bg-background px-1 text-[11px]" aria-label="Filtrar por mes de ingreso" title="Mes de ingreso" value={value} onChange={e=>change(e.target.value)}><option value="all">Todo mes</option><option value="none">Sin mes</option>{Array.from(new Set([...months(),...Object.values(values).filter(Boolean)])).sort().map(m=><option key={m} value={m}>{monthName(m)}</option>)}</select>
+}
+export function MonthTag({m,s}:{m?:string;s?:string}){
+ if(!m)return null;
+ const [now,next]=months();
+ return <span className="wa-stage rounded px-1.5 py-0.5 text-[11px] font-semibold" data-tone={m<now?s==="Venta cerrada"?"gray":"red":m===now?"green":m===next?"orange":"blue"}>{monthName(m)}</span>
+}
+export function MonthEdit({k,m,disabled=false}:{k:string;m?:string;disabled?:boolean}){
+ const {accountId}=useAuth();const [busy,setBusy]=useState(false);const [history,setHistory]=useState<{month:string;by:string;when:string}[]|null>(null);
+ async function act(action:string,value?:string){
+ if(!accountId||busy)return;
+ if(action==="attempt"&&!confirm("¿Registrar un intento de contacto realizado hoy? Se cuenta un intento por día."))return;
+ setBusy(true);
+ try{
+ const {data,error}=await createClient().rpc("valle_sales_event",{p_account:accountId,p_key:k,p_action:action,p_month:value||null});
+ if(error)throw error;
+ if(action==="history")setHistory(data);
+ else if(action==="attempt")toast.success("Intento de hoy registrado");
+ else{window.dispatchEvent(new CustomEvent("valle-month",{detail:{key:k,m:value||""}}));toast.success("Mes de ingreso guardado");}
+ }catch{toast.error("No se pudo completar la acción")}finally{setBusy(false)}
+ }
+ const opts=months();
+ return <span className="inline-flex max-w-full items-center gap-1 text-xs">
+ <select disabled={disabled||busy} title="Mes de ingreso previsto" aria-label="Mes de ingreso previsto" className="h-7 rounded border bg-background px-1 text-[11px]" value={m||""} onChange={e=>void act("month",e.target.value)}><option value="">Mes de ingreso</option>{m&&!opts.includes(m)&&<option value={m} disabled>{monthName(m)}</option>}{opts.map(x=><option key={x} value={x}>{monthName(x)}</option>)}</select>
+ <button type="button" disabled={disabled||busy} title="Historial del mes de ingreso" aria-label="Historial del mes de ingreso" className="p-1" onClick={()=>void act("history")}><History size={15}/></button>
+ <button type="button" disabled={disabled||busy} title="Registrar intento de contacto de hoy" aria-label="Registrar intento de contacto de hoy" className="p-1" onClick={()=>void act("attempt")}><PhoneCall size={15}/></button>
+ <Dialog open={!!history} onOpenChange={v=>{if(!v)setHistory(null)}}><DialogContent><DialogHeader><DialogTitle>Historial del mes de ingreso</DialogTitle></DialogHeader><div className="max-h-[60vh] overflow-auto text-sm">{history?.length?history.map((h,n)=><div className="py-2 border-b" key={n}><b>{monthName(h.month)}</b> · {h.by} · {new Date(h.when).toLocaleString("es-AR")}</div>):"Sin cambios registrados"}</div></DialogContent></Dialog></span>
+}
+export function CopyPhone({phone}:{phone:string}){
+ const [ok,setOk]=useState(false);
+ useEffect(()=>{if(ok){const t=setTimeout(()=>setOk(false),1500);return()=>clearTimeout(t)}},[ok]);
+ return <button type="button" className="ml-3 inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-primary/10 px-1.5 text-[11px] font-semibold text-primary hover:bg-primary/20" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();void navigator.clipboard.writeText(phone).then(()=>setOk(true)).catch(()=>toast.error("No se pudo copiar"))}}>{ok?<Check size={15}/>:<Copy size={15}/>}{ok?"Copiado":"Copiar"}</button>
+}
+export function stageError(e:unknown){const msg=(e as {message?:string})?.message||"";return /^(Agendá|Elegí|Se requieren|Nota obligatoria)/.test(msg)?msg:"No se pudo guardar la etapa"}

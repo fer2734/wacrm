@@ -423,3 +423,8 @@ html[data-mode="dark"] .wa-private .wa-chat-row.wa-selected {
  margin:0;
 }
 .crm-main-chat-header > .crm-main-chat-actions {justify-content:flex-end;}
+.wa-chat-row:not(.wa-selected),.crm-inbox-row:not(.crm-inbox-selected),.valle-stripe{background-color:var(--card)}
+.wa-chat-row:nth-child(even):not(.wa-selected),.crm-inbox-row:nth-child(even):not(.crm-inbox-selected),.valle-stripe:nth-child(even){background-color:color-mix(in srgb,var(--primary) 6%,var(--card))!important}
+.wa-chat-row:not(.wa-selected):hover,.crm-inbox-row:not(.crm-inbox-selected):hover,.valle-stripe:hover{background-color:color-mix(in srgb,var(--primary) 12%,var(--card))!important}
+.wa-stage[data-tone="orange"]{background-color:#ffedd5;color:#9a3412}
+html[data-mode="dark"] .wa-stage[data-tone="orange"]{background-color:#573516;color:#fed7aa}

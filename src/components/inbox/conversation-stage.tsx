@@ -1,4 +1,5 @@
 "use client";
+import {MonthEdit,useMonths,refKey,stageError} from "@/components/inbox/sales-month";
 import {stageNote} from "@/lib/inbox/stage-note";
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -10,10 +11,11 @@ import { useCan } from "@/hooks/use-can";
 import {useAuth} from "@/hooks/use-auth";
 import type { PipelineStage } from "@/types";
 
-export function ConversationStage({ conversationId, reviewEnabled=true }: { conversationId: string; reviewEnabled?: boolean }) {
+export function ConversationStage({ contactId,conversationId, reviewEnabled=true }: { contactId?:string;conversationId: string; reviewEnabled?: boolean }) {
  const t=useTranslations("SalesFunnel");
  const instanceId=useId();
  const supabase=useMemo(()=>createClient(),[]);
+ const monthMap=useMonths();
  const canEdit=useCan("send-messages");
  const {accountId,user}=useAuth();
  const [stages,setStages]=useState<PipelineStage[]>([]);
@@ -68,7 +70,7 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
    if(reason)window.dispatchEvent(new Event("wacrm:contact-notes-changed"));
    window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
    toast.success(t("saved"));
-  }catch{toast.error(t("saveFailed"));}
+  }catch(e){toast.error(stageError(e));}
   finally{setSaving(false);}
  }
  return <div className="crm-stage-row shrink-0 border-b border-border bg-card px-2 py-0.5">
@@ -80,6 +82,7 @@ export function ConversationStage({ conversationId, reviewEnabled=true }: { conv
     {stages.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
    </select>
   </div>
+  {contactId&&<div className="flex justify-end py-0.5"><MonthEdit k={refKey(contactId)} m={monthMap[refKey(contactId)]} disabled={!canEdit}/></div>}
   {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")} <button type="button" className="underline text-primary" onClick={()=>{setFailed(false);setLoading(true);setRetry(n=>n+1);}}>Reintentar</button></p>}
  </div>;
 }

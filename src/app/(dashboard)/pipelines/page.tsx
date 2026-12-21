@@ -1,4 +1,5 @@
 "use client";
+import {SalesMatrix} from "@/components/inbox/sales-matrix";
 import {stageNote} from "@/lib/inbox/stage-note";
 
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -51,7 +52,8 @@ const SPEC_DEFAULT_STAGES = [
   { name: "Seguimiento futuro", color: "#f59e0b", position: 6 },
 ] as const;
 
-export default function PipelinesPage() {
+export default function PipelinesPage(){return <SalesMatrix/>}
+function OriginalPipelinesPage() {
   const t = useTranslations("Pipelines.page");
   const tGate = useTranslations("GatedButton");
   const supabase = createClient();
