@@ -12,6 +12,6 @@ export function validStageNote(value:string){return value.trim().length>0&&value
 
 export function stageSaved(name?:string,message?:string){
  if(name?.trim().toLowerCase()==="entrevista pactada"){
-  toast.success("Entrevista pactada guardada",{description:"Recordá agendar la fecha y la hora de la entrevista.",duration:2000,closeButton:true,dismissible:true});
+  toast.success("Entrevista pactada guardada",{duration:2000,closeButton:true,dismissible:true});
  }else if(message)toast.success(message);
 }
