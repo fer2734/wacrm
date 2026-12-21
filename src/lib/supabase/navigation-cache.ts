@@ -1,5 +1,6 @@
 "use client";
 import {createRequestGate,type Lane} from "./request-gate";
+import {readTimeoutSignal} from "./read-timeout";
 import {resetSharedLists,setSharedScope,markSharedMutation,markSharedChange} from "./shared-list-cache";
 
 // Browser-session cache. Never persist customer payloads to disk or use
@@ -51,6 +52,9 @@ function response(v:Saved){return new Response(v.status===204||v.status===205||v
 function cancelled(signal?:AbortSignal|null){if(signal?.aborted)throw signal.reason??new DOMException("Aborted","AbortError");}
 function add(key:string,value:Saved){remove(key);entries.set(key,value);byteCount+=value.body.byteLength;while(entries.size>MAX_ENTRIES||byteCount>MAX_BYTES){const first=entries.keys().next().value;if(first===undefined)break;remove(first);}}
 export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):Promise<Response>{
+ return fetchNavigation(input,init,false);
+}
+async function fetchNavigation(input:RequestInfo|URL,init:RequestInit|undefined,retried:boolean):Promise<Response>{
  const raw=typeof input==="string"?input:input instanceof URL?input.href:null;
  if(typeof window==="undefined"||!raw)return fetch(input,init);
  const url=new URL(raw,window.location.origin),base=process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -60,7 +64,7 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  const reading=method==="GET"||method==="HEAD"||(rpc&&(!!reads[resource]||nonMutatingRpc.has(path.slice(4))));
  const background=["rpc_touch_presence","rpc_claim_my_agenda_notifications","rpc_internal_chat_unread","rpc_valle_contact_activity_v2"].includes(resource);
  const lane:Lane=background?"background":reading?"interactive":"write";
- const send=(options?:RequestInit)=>gate.run(lane,()=>{const timeout=AbortSignal.timeout(20000);return fetch(input,reading?{...options,signal:options?.signal?AbortSignal.any([options.signal,timeout]):timeout}:options);},options?.signal??undefined);
+ const send=(options?:RequestInit)=>gate.run(lane,()=>fetch(input,reading?{...options,signal:readTimeoutSignal(20000,options?.signal)}:options),options?.signal??undefined);
 
  // A conversation window must remain fresh; other detail reads may share
  // the permission-scoped cache while the invalidation channels are live.
@@ -101,7 +105,7 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
   const promise=(async()=>{
    // Independent request lifecycle: unmounting one screen must not abort
    // the same read still needed by another screen. No unlimited network wait.
-   const rawResponse=await gate.run(lane,()=>fetch(input,{...init,cache:"no-store",signal:AbortSignal.timeout(20000)}));
+   const rawResponse=await gate.run(lane,()=>fetch(input,{...init,cache:"no-store",signal:readTimeoutSignal(20000)}));
    const body=await rawResponse.arrayBuffer();
    const value:Saved={body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+(detailRead?15000:TTL),resource};
    if(!freshRead&&rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch&&revision===(revisions.get(resource)??0))add(key,value);
@@ -113,7 +117,13 @@ export async function navigationFetch(input:RequestInfo|URL,init?:RequestInit):P
  const requestScope=scope,requestEpoch=epoch;
  const result=await waitForRead(work.promise,init?.signal);
  cancelled(init?.signal);
- if(scope!==requestScope||requestEpoch!==epoch)throw new DOMException("Session or permissions changed","AbortError");
+ if(scope!==requestScope)throw new DOMException("Session or permissions changed","AbortError");
+ if(requestEpoch!==epoch){
+  // A reconnect or invalidation can discard a successful request. Re-read
+  // under the same exact account/user/role, never reuse its old response.
+  if(!retried)return fetchNavigation(input,init,true);
+  throw new DOMException("Session or permissions changed","AbortError");
+ }
  return response(result);
 }
 

@@ -332,7 +332,7 @@ export function ConversationList({
         try{rows=await read();}catch(error){
           if(controller.signal.aborted)throw error;
           const code=typeof error==="object"&&error!==null&&"code" in error?String(error.code):"";
-          if(code&&!["57014","PGRST003","PGRST000","PGRST001","PGRST002"].includes(code))throw error;
+          if(code&&!["57014","PGRST003","PGRST000","PGRST001","PGRST002","20","23"].includes(code))throw error;
           await new Promise<void>(resolve=>setTimeout(resolve,3000+Math.random()*2000));
           if(cancelled)return;rows=await read();
         }

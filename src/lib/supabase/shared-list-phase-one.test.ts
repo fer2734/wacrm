@@ -39,3 +39,23 @@ it("does not share snapshots across linked numbers",async()=>{
  await Promise.all(["one","two"].map(linked=>readSharedList({...o,linked})));
  expect(o.full).toHaveBeenCalledTimes(2);
 });
+
+it("retries an invalidated snapshot without showing a false error",async()=>{
+ const o=options();
+ let release!: (rows:string[])=>void;
+ o.full.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+ const result=readSharedList(o);resetSharedLists();release(["stale"]);
+ expect(await result).toEqual(["a","b"]);expect(o.full).toHaveBeenCalledTimes(2);
+});
+it("retries a disconnected snapshot via a fresh authorized read",async()=>{
+ const o=options();let release!: (rows:string[])=>void;
+ o.full.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+ const result=readSharedList(o);setSharedScope("account:agent:inbox",false);release(["stale"]);
+ expect(await result).toEqual(["a","b"]);expect(o.full).toHaveBeenCalledTimes(2);
+});
+it("does not allow a role change while a request is in flight",async()=>{
+ const o=options();let release!: (rows:string[])=>void;
+ o.full.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+ const result=readSharedList(o);setSharedScope("account:agent:other-role",true);release(["stale"]);
+ await expect(result).rejects.toThrow("Session changed");expect(o.full).toHaveBeenCalledTimes(1);
+});

@@ -23,6 +23,7 @@ import {useContactActivity,mostRecent} from "@/lib/inbox/contact-activity";
 import {cacheGeneration} from "@/lib/inbox/persistent-cache";
 import {navigationLive} from "@/lib/supabase/navigation-cache";
 import {readSharedList} from "@/lib/supabase/shared-list-cache";
+import {readTimeoutSignal} from "@/lib/supabase/read-timeout";
 import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 
 type Chat={bot_state?:{status:string;vars?:Record<string,unknown>;reason?:string}|null;chat_id:string;name:string;phone:string|null;alias:string|null;labels:{id:string;name:string;color:string|null}[];wa_note:string|null;wa_note_created_at?:string|null;wa_note_modified_at?:string|null;local_note:string|null;stage:string;stage_confirmed:boolean;stage_reviewed_at:string;archived:boolean;unread_count:number;last_message:string|null;last_message_at:string|null};
@@ -185,7 +186,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  const detail=crmDetail?.chat_id===selected?crmDetail:null;
  const scope=useMemo(()=>({account_id:accountId,user_id:user?.id,linked_number:linked}),[accountId,user?.id,linked]);
  const refreshStatus=useCallback(async()=>{if(commandPending.current||polling.current)return;polling.current=true;const ticket=++statusSeq.current;try{
-  const r=await fetch("/api/private-wa/session?inboxId="+encodeURIComponent(inbox.id),{cache:"no-store",signal:AbortSignal.timeout(15000)});const s=await r.json() as Status;
+  const r=await fetch("/api/private-wa/session?inboxId="+encodeURIComponent(inbox.id),{cache:"no-store",signal:readTimeoutSignal(15000)});const s=await r.json() as Status;
   if(ticket!==statusSeq.current||commandPending.current)return;
   if(r.ok){setStatus(s);if(s.pairPhone)setPhone(p=>p||s.pairPhone||"");if(s.status==="connected"){if(lastStatus.current!=="connected")setLinkOpen(false);if(s.phone&&linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}}lastStatus.current=s.status||"";}else setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified",error:s.error}));
  }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified",error:"No se pudo comprobar el estado. La sesión no se ha cerrado."}));}finally{polling.current=false;}},[inbox.id,onLinked]);

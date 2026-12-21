@@ -26,9 +26,26 @@ export function markSharedMutation(table:string){
 }
 type Options<T>={table:string;identity:string;key:string;linked?:string;id:(row:T)=>string;sort:(a:T,b:T)=>number;full:()=>Promise<T[]>;delta:(ids:string[])=>Promise<T[]>;signal?:AbortSignal};
 function abort(signal?:AbortSignal){if(signal?.aborted)throw signal.reason??new DOMException("Aborted","AbortError");}
+class SnapshotResetError extends Error { constructor(){super("Session changed");this.name="AbortError";} }
 export async function readSharedList<T>(o:Options<T>):Promise<T[]>{
+ const identity=active;
+ try{return await readSnapshot(o);}catch(error){
+  abort(o.signal);
+  // Invalidation/reconnection is not a session switch. Retry from the
+  // database under RLS, but never cross an account, user or role change.
+  if(error instanceof SnapshotResetError&&identity===active&&active.startsWith(o.identity+":"))return readSnapshot(o);
+  throw error;
+ }
+}
+async function readSnapshot<T>(o:Options<T>):Promise<T[]>{
  const usable=connected&&active.startsWith(o.identity+":")&&document.visibilityState==="visible";
- if(!usable)return o.full();
+ if(!usable){
+  const identity=active,epoch=generation;
+  const rows=await o.full();abort(o.signal);
+  if(identity!==active&&(identity||!active.startsWith(o.identity+":")))throw new SnapshotResetError();
+  if(identity&&epoch!==generation)throw new SnapshotResetError();
+  return rows;
+ }
  const epoch=generation,key=JSON.stringify([active,o.table,o.key,o.linked]);
  let item=lists.get(key);
  if(!item){item={key,table:o.table,identity:o.identity,linked:o.linked,rows:[],dirty:new Set(),full:true,revision:0,at:0};lists.set(key,item);while(lists.size>MAX){const first=lists.keys().next().value;if(first===undefined)break;lists.delete(first);}}
@@ -41,12 +58,12 @@ export async function readSharedList<T>(o:Options<T>):Promise<T[]>{
   try{
    const rows=await flight.promise;
    abort(o.signal);
-   if(epoch!==generation)throw new DOMException("Session changed","AbortError");
+   if(epoch!==generation)throw new SnapshotResetError();
    return (rows as T[]).slice();
   }catch(error){
    abort(o.signal);
    if(epoch!==generation||!(error instanceof Error&&error.name==="AbortError"))throw error;
-   return readSharedList(o);
+   return readSnapshot(o);
   }
  }
  const revision=item.revision,dirty=[...item.dirty];
@@ -56,7 +73,7 @@ export async function readSharedList<T>(o:Options<T>):Promise<T[]>{
  if(full)rows=await o.full();
  else{const changed=await o.delta(dirty),ids=new Set(dirty);rows=[...(item.rows as T[]).filter(row=>!ids.has(o.id(row))),...changed];}
  abort(o.signal);
- if(generation!==epoch||!connected||!active.startsWith(o.identity+":"))throw new DOMException("Session changed","AbortError");
+ if(generation!==epoch||!connected||!active.startsWith(o.identity+":"))throw new SnapshotResetError();
  rows.sort(o.sort);
  if(lists.get(key)===item&&item.revision===revision){item.rows=rows;item.full=false;item.dirty.clear();item.at=Date.now();}
  // A concurrent invalidation already recorded dirty rows or set full.
