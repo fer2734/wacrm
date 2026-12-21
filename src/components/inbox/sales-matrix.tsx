@@ -3,7 +3,7 @@ import {Fragment,useCallback,useEffect,useState,useRef} from "react";
 import {createClient} from "@/lib/supabase/client";
 import {useAuth} from "@/hooks/use-auth";
 import {displayLocalPhone} from "@/lib/whatsapp/phone-utils";
-import {stageNote} from "@/lib/inbox/stage-note";
+import {stageNote,stageSaved} from "@/lib/inbox/stage-note";
 import {ChatAgenda} from "@/components/agenda/chat-agenda";
 import {MonthEdit,MonthFilter,CopyPhone,monthName,months,matchesMonth,refKey,useMonths,stageError,names} from "./sales-month";
 import {ChatOrder,compareDate} from "./chat-order";
@@ -51,13 +51,13 @@ export function SalesMatrix(){
  }
  async function change(r:Row,name:string){
  const next=stages.find(s=>s.name===name);if(!next||busy)return;
- const reason=stageNote(name);if(reason===null)return;
+ const chosenStage=name;const reason=stageNote(chosenStage);if(reason===null)return;
  save(r.id);
  try{
  const res=r.cv?(reason?await db.rpc("valle_stage_note",{p_stage:next.id,p_note:reason,p_conversation:r.cv}):await db.rpc("set_conversation_stage",{p_conversation_id:r.cv,p_stage_id:next.id})):
  reason?await db.rpc("valle_private_stage_note",{p_account:accountId,p_linked:r.line,p_chat:r.id,p_stage:name,p_note:reason}):await db.from("private_wa_chats").update({stage:name,stage_confirmed:true,stage_reviewed_at:new Date().toISOString()}).match({account_id:accountId,user_id:user?.id,linked_number:r.line,chat_id:r.id}).select("chat_id").single();
  if(res.error)throw res.error;
- window.dispatchEvent(new Event("wacrm:sales-stage-changed"));await refresh();toast.success("Etapa guardada");
+ window.dispatchEvent(new Event("wacrm:sales-stage-changed"));await refresh();stageSaved(chosenStage,"Etapa guardada");
  }catch(e){toast.error(stageError(e))}finally{save("")}
  }
  function count(list:Row[],m:string){return list.filter(r=>matchesMonth(m,values[clientKey(r)])).length}

@@ -1,7 +1,7 @@
 "use client";
 import {names,MonthEdit,MonthFilter,MonthTag,refKey,query,useMonths,matchesMonth,stageError} from "@/components/inbox/sales-month";
 import {ChatOrder,compareDate} from "@/components/inbox/chat-order";
-import {stageNote} from "@/lib/inbox/stage-note";
+import {stageNote,stageSaved} from "@/lib/inbox/stage-note";
 import { AudioTranscription } from "@/components/inbox/audio-transcription";
 
 import { displayLocalPhone, localMobileToWhatsApp } from '@/lib/whatsapp/phone-utils';
@@ -204,10 +204,10 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  useEffect(()=>{if(!transferChat||!accountId||!user?.id||!canTransfer)return;let live=true;setTransferLoading(true);setTransferError(false);setTargetAdvisor("");setTransferTargets([]);void (async()=>{try{const {data,error}=await db.from("profiles").select("user_id,full_name").eq("account_id",accountId).eq("account_role","agent").neq("user_id",user.id).order("full_name");if(error)throw error;if(live)setTransferTargets(data??[]);}catch{if(live)setTransferError(true);}finally{if(live)setTransferLoading(false);}})();return()=>{live=false;};},[transferChat,accountId,user?.id,canTransfer,db]);
  function openTransfer(chat:Chat){if(!canTransfer||transferBusy||!/^\d{10,15}$/.test(digitsOnly(chat.phone)))return;setMenuChat(null);setShareHistory(null);setTargetAdvisor("");setTransferTargets([]);setTransferError(false);setTransferLoading(true);setTransferChat(chat);}
  async function transferContact(){if(!transferChat||!canTransfer||!targetAdvisor||shareHistory===null||transferBusy||transferLoading||!transferTargets.some(p=>p.user_id===targetAdvisor))return;setTransferBusy(true);try{const {error}=await db.rpc("transfer_private_wa_contact_with_history",{p_inbox:inbox.id,p_chat:transferChat.chat_id,p_target_user_id:targetAdvisor,p_share_history:shareHistory});if(error)throw error;setTransferChat(null);toast.success(shareHistory?"Contacto derivado con historial":"Contacto derivado sin historial");window.dispatchEvent(new Event("wacrm:sales-stage-changed"));void loadChats();void loadCrmMatches();void loadCrmDetail();}catch(e){const message=typeof e==="object"&&e!==null&&"message" in e?String(e.message):"";toast.error(message.startsWith("El contacto")||message.startsWith("Hay contactos")?message:"No se pudo derivar el contacto");}finally{setTransferBusy(false);}}
- async function menuStage(value:string){if(!menuChat||crmSaving||menuLoading||!crmMatchesReady||crmMatches[menuChat.chat_id]?.editable===false)return;const reason=stageNote(menuDetail?.stages?.find(s=>s.id===value)?.name??value);if(reason===null)return;setCrmSaving(true);try{
+ async function menuStage(value:string){if(!menuChat||crmSaving||menuLoading||!crmMatchesReady||crmMatches[menuChat.chat_id]?.editable===false)return;const chosenStage=menuDetail?.stages?.find(s=>s.id===value)?.name??value;const reason=stageNote(chosenStage);if(reason===null)return;setCrmSaving(true);try{
  if(menuDetail){const result=reason?await db.rpc("valle_stage_note",{p_stage:value,p_note:reason,p_conversation:menuDetail.conversation_id,p_contact:menuDetail.contact_id}):menuDetail.conversation_id?await db.rpc("set_conversation_stage",{p_conversation_id:menuDetail.conversation_id,p_stage_id:value}):await db.rpc("sales_followup_standalone_stage",{p_contact:menuDetail.contact_id,p_stage:value});if(result.error)throw result.error;window.dispatchEvent(new Event("wacrm:sales-stage-changed"));}
  else {if(crmMatches[menuChat.chat_id])throw Error("CRM no disponible");const {error}=reason?await db.rpc("valle_private_stage_note",{p_account:accountId,p_linked:linked,p_chat:menuChat.chat_id,p_stage:value,p_note:reason}):await db.from("private_wa_chats").update({stage:value,stage_confirmed:value!=="Sin estado",stage_reviewed_at:new Date().toISOString()}).match({...scope,chat_id:menuChat.chat_id});if(error)throw error;}
- await Promise.all([loadChats(),loadCrmMatches(),loadCrmDetail()]);setMenuChat(null);toast.success("Estado guardado");
+ await Promise.all([loadChats(),loadCrmMatches(),loadCrmDetail()]);setMenuChat(null);stageSaved(chosenStage,"Estado guardado");
  }catch(e){toast.error(stageError(e));}finally{setCrmSaving(false);}}
  const loadMessages=useCallback(async()=>{if(!selected||!linked||!accountId||!user?.id||messageLoadingRef.current)return;messageLoadingRef.current=true;const generation=cacheGeneration();
  try{
@@ -295,11 +295,11 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  async function patch(values:Record<string,unknown>){if(!active)return false;const {error:e}=await db.from("private_wa_chats").update(values).match({...scope,chat_id:active.chat_id});if(e){toast.error(stageError(e));return false;}setChats(a=>a.map(c=>c.chat_id===active.chat_id?{...c,...values}:c));return true;}
  async function changeStage(value:string){
  if(!active||crmSaving||!crmMatchesReady||match?.editable===false)return;
- const reason=stageNote(detail?.stages?.find(s=>s.id===value)?.name??value);if(reason===null)return;
+ const chosenStage=detail?.stages?.find(s=>s.id===value)?.name??value;const reason=stageNote(chosenStage);if(reason===null)return;
  if(!match&&reason){setCrmSaving(true);try{const {error}=await db.rpc("valle_private_stage_note",{p_account:accountId,p_linked:linked,p_chat:active.chat_id,p_stage:value,p_note:reason});if(error)throw error;await Promise.all([loadChats(),loadNotes()]);toast.success("Etapa y nota guardadas");}catch(e){toast.error(stageError(e));}finally{setCrmSaving(false);}return;}
- if(!match){await patch({stage:value,stage_confirmed:value!=="Sin estado",stage_reviewed_at:new Date().toISOString()});return;}
+ if(!match){if(await patch({stage:value,stage_confirmed:value!=="Sin estado",stage_reviewed_at:new Date().toISOString()}))stageSaved(chosenStage);return;}
  if(!detail||!value)return;setCrmSaving(true);
- try{const result=reason?await db.rpc("valle_stage_note",{p_stage:value,p_note:reason,p_conversation:detail.conversation_id,p_contact:detail.contact_id}):detail.conversation_id?await db.rpc("set_conversation_stage",{p_conversation_id:detail.conversation_id,p_stage_id:value}):await db.rpc("sales_followup_standalone_stage",{p_contact:detail.contact_id,p_stage:value});if(result.error)throw result.error;await Promise.all([loadCrmMatches(),loadCrmDetail()]);window.dispatchEvent(new Event("wacrm:sales-stage-changed"));toast.success("Estado CRM guardado");}catch(e){toast.error(stageError(e));}finally{setCrmSaving(false);}
+ try{const result=reason?await db.rpc("valle_stage_note",{p_stage:value,p_note:reason,p_conversation:detail.conversation_id,p_contact:detail.contact_id}):detail.conversation_id?await db.rpc("set_conversation_stage",{p_conversation_id:detail.conversation_id,p_stage_id:value}):await db.rpc("sales_followup_standalone_stage",{p_contact:detail.contact_id,p_stage:value});if(result.error)throw result.error;await Promise.all([loadCrmMatches(),loadCrmDetail()]);window.dispatchEvent(new Event("wacrm:sales-stage-changed"));stageSaved(chosenStage,"Estado CRM guardado");}catch(e){toast.error(stageError(e));}finally{setCrmSaving(false);}
  }
  async function saveCrm(kind:"info"|"note"){
  if(!detail||crmSaving)return;const value=kind==="info"?crmInfoDraft:crmNoteDraft?.text;if(value==null||(kind==="note"&&!value.trim()))return;setCrmSaving(true);

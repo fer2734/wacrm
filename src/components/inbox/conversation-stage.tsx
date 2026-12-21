@@ -1,6 +1,6 @@
 "use client";
 import {MonthEdit,useMonths,refKey,stageError} from "@/components/inbox/sales-month";
-import {stageNote} from "@/lib/inbox/stage-note";
+import {stageNote,stageSaved} from "@/lib/inbox/stage-note";
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -62,14 +62,14 @@ export function ConversationStage({ contactId,conversationId, reviewEnabled=true
  },[load,supabase,conversationId,instanceId,reviewEnabled,retry]);
  async function changeStage(next:string){
   if(!next||saving||!canEdit)return;
-  const reason=stageNote(stages.find(s=>s.id===next)?.name);if(reason===null)return;setSaving(true);
+  const chosenStage=stages.find(s=>s.id===next)?.name;const reason=stageNote(chosenStage);if(reason===null)return;setSaving(true);
   try {
    const {error}=reason?await supabase.rpc("valle_stage_note",{p_stage:next,p_note:reason,p_conversation:conversationId}):await supabase.rpc("set_conversation_stage",{p_conversation_id:conversationId,p_stage_id:next});
    if(error)throw error;
    setStageId(next);
    if(reason)window.dispatchEvent(new Event("wacrm:contact-notes-changed"));
    window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
-   toast.success(t("saved"));
+   stageSaved(chosenStage,t("saved"));
   }catch(e){toast.error(stageError(e));}
   finally{setSaving(false);}
  }

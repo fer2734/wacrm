@@ -6,3 +6,9 @@ export function stageNote(name?:string){
  if(!note.trim()||note.trim().length>2000){toast.error("Ingresá una nota de 1 a 2000 caracteres para cambiar la etapa.");return null;}
  return note.trim();
 }
+
+export function stageSaved(name?:string,message?:string){
+ if(name?.trim().toLowerCase()==="entrevista pactada"){
+  toast.success("Entrevista pactada guardada",{description:"Recordá agendar la fecha y la hora de la entrevista.",duration:6500});
+ }else if(message)toast.success(message);
+}
