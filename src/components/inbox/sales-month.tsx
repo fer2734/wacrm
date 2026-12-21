@@ -5,7 +5,7 @@ import {toast} from "sonner";
 import {useAuth} from "@/hooks/use-auth";
 import {createClient} from "@/lib/supabase/client";
 import {Dialog,DialogContent,DialogHeader,DialogTitle} from "@/components/ui/dialog";
-export const names=["Nuevo","Sin respuesta","Derivar - Sin respuesta","Contactado","Propuesta enviada","Interesado","Entrevista pactada","Próximo a cierre","Venta cerrada","Seguimiento futuro","No interesado","Sin contacto efectivo"];
+export const names=["Nuevo","Sin respuesta","Derivar - Sin respuesta","Contactado","Propuesta enviada","Interesado","Entrevista pactada","Próximo a cierre","Venta cerrada","Seguimiento futuro","No interesado"];
 export const refKey=(cid?:string|null,line?:string,chat?:string)=>cid?"c:"+cid:"p:"+line+":"+chat;
 export const query=(k:string,f="")=>typeof window==="undefined"?f:new URLSearchParams(location.search).get(k)??f;
 export function months(now=new Date()){
