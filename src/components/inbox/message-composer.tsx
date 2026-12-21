@@ -594,7 +594,6 @@ export function MessageComposer({
       )}
       {sessionExpired && (
         <div className="mb-1 flex items-center justify-between gap-1 rounded-md bg-amber-500/10 px-2 py-0.5">
-          <p title={t("sessionExpiredHint")} className="min-w-0 text-[11px] leading-tight text-amber-700 dark:text-amber-300">Sesión expirada · Usá una plantilla</p>
           <Button
             variant="ghost"
             size="sm"
@@ -684,7 +683,7 @@ export function MessageComposer({
               readOnly
                 ? t("readOnlyPlaceholder")
                 : sessionExpired
-                  ? t("sessionExpiredPlaceholder")
+                  ? "Usá una plantilla para retomar el contacto"
                   : "Escribí un mensaje"
             }
             disabled={sessionExpired || readOnly}

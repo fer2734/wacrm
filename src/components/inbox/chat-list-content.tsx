@@ -4,9 +4,8 @@ import {Copy} from "lucide-react";
 import {toast} from "sonner";
 import {stageTone} from "@/lib/whatsapp-display";
 import {ListActivity} from "./list-activity";
-export const CHAT_LIST_ROW_CLASS="flex w-full items-start gap-2 border-b border-border/60 px-2 py-1 lg:px-3 lg:py-1 text-left transition-colors hover:bg-muted/70";
+export const CHAT_LIST_ROW_CLASS="flex w-full items-start gap-2 border-b border-border/60 px-2 py-1 lg:px-3 lg:py-0.5 text-left transition-colors hover:bg-muted/70";
 export function ChatListStage({name}:{name:string}){return <span className="wa-stage max-w-full break-words rounded px-1.5 py-0.5 text-[10px] font-medium" data-tone={stageTone(name)}>{name}</span>;}
-export function ChatListReview(){return <span className="inline-flex items-center gap-1.5 text-[10px] text-amber-600 dark:text-amber-400"><span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>Revisar estado</span>;}
 export function ChatListContent({name,phone,avatarUrl,preview,unread,messageAt,stageAt,agendaAt,now,nameExtra,children}:{name:string;phone?:string|null;avatarUrl?:string|null;preview?:string|null;unread:number;messageAt?:string|null;stageAt?:string|null;agendaAt?:string|null;now?:number;nameExtra?:ReactNode;children?:ReactNode}){
  const initials=name.trim().split(/\s+/).slice(0,2).map(p=>p[0]?.toUpperCase()).join("")||"?";
  return <>

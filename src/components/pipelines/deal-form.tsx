@@ -1,4 +1,5 @@
 "use client";
+import {stageNote} from "@/lib/inbox/stage-note";
 
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import { useState, useEffect, useRef } from "react";
@@ -188,6 +189,7 @@ export function DealForm({
       toast.error(t("toastRequired"));
       return;
     }
+    const reason=deal?.stage_id===stageId?"":stageNote(stages.find(s=>s.id===stageId)?.name);if(reason===null)return;
     setSaving(true);
 
     const payload = {
@@ -202,7 +204,10 @@ export function DealForm({
       expected_close_date: expectedCloseDate || null,
     };
 
-    if (deal) {
+    if(reason){
+      const {error}=await supabase.rpc("valle_stage_note",{p_stage:stageId,p_note:reason,p_deal:deal?.id??null,p_form:payload,p_account:accountId});
+      if(error){toast.error(t("toastFailedSave"));setSaving(false);return;}
+    }else if (deal) {
       const { error } = await supabase
         .from("deals")
         .update(payload)

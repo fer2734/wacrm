@@ -8,7 +8,7 @@ import {NoteContent} from "./note-content";
 import { ConversationNotes } from "./conversation-notes";
 import { BotIntakeSummary } from "./bot-intake-summary";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { TaskEditor } from "@/components/agenda/task-editor";
+import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -1051,7 +1051,7 @@ export function MessageThread({
             variant="outline"
             className={cn(
               "ml-1 hidden shrink-0 gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
-              sessionInfo.expired ? "text-red-400" : "text-primary"
+              sessionInfo.expired ? "!hidden" : "text-primary"
             )}
           >
             <Clock className="h-3 w-3" />
@@ -1066,7 +1066,7 @@ export function MessageThread({
             title="Agendar llamada, entrevista o seguimiento"
             className="crm-header-action inline-flex size-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-10 sm:w-auto sm:px-2">
             <CalendarPlus className="size-4" />
-            <span className="hidden text-xs font-semibold sm:inline">Agendar</span>
+            <span className="hidden text-xs font-semibold sm:inline">Agenda</span>
           </button>
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on

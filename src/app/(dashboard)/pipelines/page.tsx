@@ -1,4 +1,5 @@
 "use client";
+import {stageNote} from "@/lib/inbox/stage-note";
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -242,11 +243,12 @@ export default function PipelinesPage() {
 
   const handleDealMoved = useCallback(
     async (dealId: string, newStageId: string) => {
+      const reason=stageNote(stages.find(s=>s.id===newStageId)?.name);if(reason===null){void refreshDeals();return;}
       // Optimistic update — board already animated; just persist.
       setDeals((prev) =>
         prev.map((d) => (d.id === dealId ? { ...d, stage_id: newStageId, status: stages.find(s => s.id === newStageId)?.deal_status ?? d.status } : d)),
       );
-      const { error } = await supabase
+      const { error } = reason?await supabase.rpc("valle_stage_note",{p_stage:newStageId,p_note:reason,p_deal:dealId}):await supabase
         .from("deals")
         .update({ stage_id: newStageId })
         .eq("id", dealId);

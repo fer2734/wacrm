@@ -5,8 +5,8 @@ function tone(value:string|null|undefined,now:number){const age=value?(now-Date.
 export function ListActivity({messageAt,stageAt,agendaAt,now=Date.now()}:{messageAt?:string|null;stageAt?:string|null;agendaAt?:string|null;now?:number}){
  const line=(label:string,value:string|null|undefined,title:string)=><div className="flex flex-wrap items-baseline gap-x-1" title={title}><span className="font-medium">{label}</span><span className="tabular-nums">{date(value)||"Sin registro"}</span>{date(value)&&<span className={"font-semibold "+tone(value,now)}>· {elapsedDays(value,now)}</span>}</div>;
  return <div className="mt-0.5 space-y-0.5 text-[10px] leading-tight text-muted-foreground">
- {line("Ult. Msje.:",messageAt,"Último mensaje enviado o recibido registrado en ambas bandejas")}
- {line("Ult. Etapa:",stageAt,"Última actualización o confirmación de etapa comercial")}
+
+ {line("Última etapa:",stageAt,"Última actualización o confirmación de etapa comercial")}
  {date(agendaAt)&&<div className={"flex flex-wrap items-baseline gap-x-1 font-medium "+(Date.parse(agendaAt!)<=now?"text-red-600 dark:text-red-400":"text-primary")} title="Actividad pendiente de agenda"><span>⏰ Agenda:</span><span className="tabular-nums">{date(agendaAt)}</span></div>}
  </div>;
 }

@@ -1,4 +1,5 @@
 "use client";
+import {ChatOrder,compareDate} from "@/components/inbox/chat-order";
 import {readSharedList} from "@/lib/supabase/shared-list-cache";
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
@@ -21,9 +22,9 @@ import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
 import {messagePreview} from "@/lib/whatsapp-display";
-import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS,ChatListReview} from "@/components/inbox/chat-list-content";
+import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS} from "@/components/inbox/chat-list-content";
 import {useContactActivity,mostRecent,type ContactActivity} from "@/lib/inbox/contact-activity";
-import {TaskEditor} from "@/components/agenda/task-editor";
+import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
 import {
@@ -36,7 +37,6 @@ import {
 import { ConversationStage } from "./conversation-stage";
 import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
-import { needsStageReview, STAGE_REVIEW_NOTICE_MS } from "@/lib/flows/stage-review";
 import { useRouter } from "next/navigation";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -203,9 +203,6 @@ export function ConversationList({
 
   // Sales stages are persisted on the opportunity (deals.stage_id), not
   // on a device. Fetch them in bulk so every visible chat has one label.
-  const [reviewOnly,setReviewOnly]=useState(false);
-  const [reviewSummaryOpen,setReviewSummaryOpen]=useState(false);
-  const reviewNoticeAt=useRef(0);
   const [salesStages, setSalesStages] = useState<Record<string, SalesStageLabel>>({});
   const seededStages=useRef("");
   const conversationIdsKey = useMemo(
@@ -388,22 +385,7 @@ export function ConversationList({
     return m;
   }, [tags]);
 
-  const reviewIds=useMemo(()=>new Set(conversations.filter(conv=>archivesLoaded && canSend && !!conv.assigned_agent_id && (canManageMembers||conv.assigned_agent_id===user?.id) && needsStageReview(salesStages[conv.id]?.name,salesStages[conv.id]?.reviewedAt,now,archivedIds.has(conv.id))).map(conv=>conv.id)),[conversations,canSend,canManageMembers,user?.id,salesStages,now,archivedIds,archivesLoaded]);
-  const reviewCount=reviewIds.size;
-  useEffect(()=>{
-    if(paused||!stageReady||stageError||!archivesLoaded||!user?.id||!accountId||reviewIds.size===0||document.visibilityState!=="visible")return;
-    const key="wacrm:stage-review-notice:"+accountId+":"+user.id;
-    let last=reviewNoticeAt.current;
-    try{last=Math.max(last,Number(localStorage.getItem(key))||0);}catch{}
-    if(now-last<STAGE_REVIEW_NOTICE_MS)return;
-    reviewNoticeAt.current=now;
-    try{localStorage.setItem(key,String(now));}catch{}
-    setReviewSummaryOpen(true);
-  },[stageReady,stageError,archivesLoaded,user?.id,accountId,reviewIds.size,now,paused]);
-  function showReviewList(){
-    setShowArchives(false);setReviewOnly(true);setStageFilter("all");setAssigneeFilter("all");
-    setSearch("");setSelectedTagIds([]);setSelectedCompany(null);setReviewSummaryOpen(false);
-  }
+  const [order,setOrder]=useState("");
   const filtered = useMemo(() => {
     let result = conversations;
     if(accountRole==="agent") result=result.filter(c=>c.assigned_agent_id===user?.id);
@@ -429,8 +411,8 @@ export function ConversationList({
       });
     }
 
-    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id)) && (showArchives || !reviewOnly || reviewIds.has(conv.id))).sort((a,b)=>activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
-  }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,reviewOnly,reviewIds,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
+    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id))).sort((a,b)=>compareDate(order,order.startsWith("stage")?salesStages[a.id]?.reviewedAt:a.first_inbound_at,order.startsWith("stage")?salesStages[b.id]?.reviewedAt:b.first_inbound_at)||activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
+  }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,order,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -464,20 +446,9 @@ export function ConversationList({
     // the single pane showing; fixed 320px on desktop where it shares the
     // row with the thread + contact sidebar.
     <div className="flex h-full w-full flex-col border-r border-border bg-card">
-      <Dialog open={reviewSummaryOpen} onOpenChange={setReviewSummaryOpen}>
-        <DialogContent className="max-w-[calc(100%-2rem)] sm:max-w-sm">
-          <DialogHeader><DialogTitle>Estados pendientes de actualización</DialogTitle></DialogHeader>
-          <div className="space-y-3 text-sm">
-            <div className="flex items-center gap-2"><span aria-hidden="true" className="crm-review-heartbeat size-3 rounded-full bg-amber-500"/><strong className="text-2xl tabular-nums">{reviewIds.size}</strong><span>{reviewIds.size===1?"cliente pendiente":"clientes pendientes"}</span></div>
-            <p className="text-muted-foreground">Solo se incluyen chats activos con 48 horas o más sin revisar su etapa. Actualizá o confirmá el estado; el aviso de pendientes se repite cada 48 horas.</p>
-            {reviewCount>0&&<button type="button" className="w-full rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground" onClick={showReviewList}>Revisar chats ({reviewCount})</button>}
-            <button type="button" className="w-full rounded-md border px-3 py-2 text-muted-foreground" onClick={()=>setReviewSummaryOpen(false)}>Cerrar por ahora</button>
-          </div>
-        </DialogContent>
-      </Dialog>
       {/* Search + Filter */}
-      <div className="space-y-2 border-b border-border p-3">
-        {canSend && <div className="flex gap-2"><button type="button" className="flex-1 rounded-lg bg-primary px-2 py-2 text-xs font-semibold text-primary-foreground" onClick={() => router.push("/contacts")}>+ Nueva conversación</button><button type="button" className="flex-1 rounded-lg border px-2 py-2 text-xs font-semibold" onClick={() => setNewContactOpen(true)}>+ Contacto</button></div>}
+      <div className="space-y-2 border-b border-border p-3 lg:space-y-1 lg:px-2 lg:py-1">
+        {canSend && <div className="flex gap-2"><button type="button" className="flex-1 rounded-lg bg-primary px-2 py-2 lg:py-1 text-xs font-semibold text-primary-foreground" onClick={() => router.push("/contacts")}>+ Nueva conversación</button><button type="button" className="flex-1 rounded-lg border px-2 py-2 lg:py-1 text-xs font-semibold" onClick={() => setNewContactOpen(true)}>+ Contacto</button></div>}
         <ContactForm open={newContactOpen} onOpenChange={setNewContactOpen} onSaved={() => router.push("/contacts")} onViewExisting={() => router.push("/contacts")} />
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -486,7 +457,7 @@ export function ConversationList({
             onChange={handleSearchChange}
             placeholder="Nombre, teléfono o resumen BOT"
             aria-label="Buscar conversaciones y resumen del bot"
-            className="border-border bg-muted pl-9 pr-10 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
+            className="border-border bg-muted lg:h-7 pl-9 pr-10 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
           />
           {search && <button type="button" aria-label="Limpiar búsqueda" title="Limpiar búsqueda" onClick={()=>setSearch("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-7 items-center justify-center rounded-full bg-muted-foreground/15 text-muted-foreground hover:bg-muted-foreground/30 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"><X className="size-4" aria-hidden="true"/></button>}
         </div>
@@ -510,15 +481,14 @@ export function ConversationList({
         {stageError&&<p role="status" className="text-[11px] text-muted-foreground">No se pudieron actualizar las etapas.</p>}
         
         <div className="flex flex-wrap items-center gap-1">
-          {!showArchives&&archivesLoaded&&canSend&&stageReady&&<button type="button" onClick={()=>setReviewSummaryOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 px-2 py-1 text-xs font-semibold">{reviewIds.size>0&&<span aria-hidden="true" className="crm-review-heartbeat size-2 shrink-0 rounded-full bg-amber-500"/>}Pendientes ({reviewIds.size})</button>}
-          {!showArchives&&reviewOnly&&<button type="button" aria-pressed={true} onClick={()=>setReviewOnly(false)} className="rounded-md border border-amber-500 bg-amber-500/15 px-2 py-1 text-xs font-medium">Revisar ({reviewCount}) · Quitar filtro</button>}
-          <button type="button" onClick={() => {setReviewOnly(false);setShowArchives(x => !x);}}
+          <button type="button" onClick={() => {setShowArchives(x => !x);}}
             aria-pressed={showArchives}
-            className={cn("inline-flex min-h-8 items-center gap-1 rounded-lg border px-2 text-xs font-semibold",showArchives ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-foreground hover:bg-muted")}>
+            className={cn("inline-flex min-h-8 lg:min-h-7 items-center gap-1 rounded-lg border px-2 text-xs font-semibold",showArchives ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-foreground hover:bg-muted")}>
             {showArchives ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
             {showArchives ? "Volver a chats" : "Archivados"}
             {!showArchives && archivedIds.size > 0 && <span className="rounded-full bg-muted px-1.5 text-[10px]">{archivedIds.size}</span>}
           </button>
+          <ChatOrder value={order} change={setOrder}/>
           {tags.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -652,7 +622,7 @@ export function ConversationList({
           every conversation instead of shrinking to the remaining
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
-      <div className="shrink-0 border-b border-border px-3 py-1.5 text-xs font-medium text-muted-foreground">{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</div>
+      <div className="shrink-0 border-b border-border px-3 py-1.5 lg:py-0.5 text-xs font-medium text-muted-foreground">{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</div>
       <ScrollArea className="min-h-0 flex-1">
         {loading || !archivesLoaded ? (
           <div className="flex items-center justify-center py-12">
@@ -670,7 +640,6 @@ export function ConversationList({
                 conversation={conv}
                 salesStage={salesStages[conv.id]}
                 contactActivity={activity[conv.id]}
-                reviewDue={reviewIds.has(conv.id)}
                 assigneeName={canManageMembers ? (conv.assigned_agent_id ? assigneeNames[conv.assigned_agent_id] || 'Asesor asignado' : 'Sin asignar') : undefined}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
@@ -711,7 +680,6 @@ interface ConversationItemProps {
   conversation: Conversation;
   salesStage?: SalesStageLabel;
   contactActivity?: ContactActivity;
-  reviewDue?: boolean;
   assigneeName?: string;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
@@ -724,7 +692,6 @@ function ConversationItem({
   conversation,
   salesStage,
   contactActivity,
-  reviewDue,
   assigneeName,
   isActive,
   onSelect,
@@ -777,7 +744,6 @@ function ConversationItem({
         <ChatListStage name={salesStage?.name??"Sin estado"}/>
         {assigneeName&&<span className="max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] font-medium" title={assigneeName}>{assigneeName}</span>}
         {!assigneeName&&!conversation.assigned_agent_id&&conversation.status!=="closed"&&<span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">{t("filterUnassigned")}</span>}
-        {reviewDue&&<ChatListReview/>}
       </ChatListContent>
     </div>
   );

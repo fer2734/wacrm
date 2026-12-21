@@ -64,7 +64,31 @@ const dateFormat=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Sa
 const timeFormat=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Salta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function TaskRow({task,overdue,onEdit,onComplete,sellerName,editable}:{task:AgendaTask;overdue:boolean;onEdit:()=>void;onComplete:()=>void;sellerName?:string;editable:boolean}){
  const {attributes,listeners,setNodeRef,transform,isDragging}=useDraggable({id:task.id,disabled:task.completed||!editable});
+ const {accountId,user,canManageMembers}=useAuth();
  const when=new Date(task.starts_at);
+ async function openChat(){
+  if(!accountId||!user)return;
+  try{
+   const db=createClient();
+   if(task.contact_id){
+    let q=db.from("conversations").select("id").eq("account_id",accountId).eq("contact_id",task.contact_id);
+    if(!canManageMembers)q=q.eq("assigned_agent_id",user.id);
+    const {data,error}=await q.order("last_message_at",{ascending:false,nullsFirst:false}).limit(1);
+    if(error)throw error;
+    if(data?.length){window.location.assign("/inbox?c="+encodeURIComponent(data[0].id));return;}
+   }
+   if(editable&&phoneDigits.length>=10){
+    const {data,error}=await db.rpc("valle_agenda_target",{p_account:accountId,p_phone:phoneDigits});
+    if(error)throw error;
+    if(data?.inbox){
+     sessionStorage.setItem("wacrm:private-handoff",JSON.stringify({accountId,userId:user.id,inboxId:data.inbox,phone:data.phone}));
+     window.location.assign("/private-whatsapp");return;
+    }
+    if(data?.conversation){window.location.assign("/inbox?c="+encodeURIComponent(data.conversation));return;}
+   }
+   toast.error("No hay una conversación única disponible para esta actividad.");
+  }catch{toast.error("No se pudo abrir la conversación");}
+ }
  // Older tasks may have client and phone in the combined notes field.
  // Extract only an unambiguous phone line; keep the original details visible.
  const lines=(task.notes||'').split('\n').map(s=>s.trim()).filter(Boolean);
@@ -85,7 +109,7 @@ function TaskRow({task,overdue,onEdit,onComplete,sellerName,editable}:{task:Agen
  <div className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 lg:grid-cols-[40px_minmax(100px,1fr)_minmax(125px,1.2fr)_minmax(105px,.9fr)_82px_44px_76px_26px]">
  <div className="flex items-center gap-1"><button type="button" {...attributes} {...listeners} disabled={task.completed||!editable} className="flex size-5 shrink-0 touch-none items-center justify-center text-muted-foreground disabled:opacity-30" aria-label="Mover actividad"><GripVertical className="size-4"/></button><input aria-label={task.completed?'Marcar pendiente':'Marcar cumplida'} type="checkbox" className="size-3.5 shrink-0 accent-primary" checked={task.completed} disabled={!editable} onChange={onComplete}/></div>
  <div className="min-w-0 break-words"><span className="font-semibold text-primary">{kind}</span>{sellerName&&<span className="block text-[11px] font-semibold text-foreground">{sellerName}</span>}{task.title&&normalizeText(task.title)!==normalizeText(kind)&&<span className="block text-[11px] text-foreground">{task.title}</span>}</div>
- <div className="col-start-2 min-w-0 break-words font-medium lg:col-start-auto">{client}</div>
+ <div className="col-start-2 min-w-0 break-words font-medium lg:col-start-auto">{task.contact_id||phoneDigits.length>=10?<button type="button" onClick={()=>void openChat()} title="Abrir conversación" className="text-left font-semibold text-primary underline underline-offset-2">{client==="—"?"Abrir chat":client}</button>:client}</div>
  <div className="col-start-2 min-w-0 break-all tabular-nums text-foreground lg:col-start-auto crm-phone-display">{displayLocalPhone(phone)}</div>
  <div className="col-start-2 tabular-nums lg:col-start-auto">{dateFormat.format(when)}<span className="ml-2 lg:hidden">{timeFormat.format(when)}</span></div><div className="hidden tabular-nums lg:block">{timeFormat.format(when)}</div>
  <div className="col-start-3 row-start-1 lg:col-start-auto lg:row-start-auto"><span className={'inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold '+(task.completed?'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300':overdue?'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300':'bg-primary/10 text-primary')}>{task.completed?'Cumplida':overdue?'Atrasada':'Pendiente'}</span></div>
