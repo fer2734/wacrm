@@ -428,3 +428,19 @@ html[data-mode="dark"] .wa-private .wa-chat-row.wa-selected {
 .wa-chat-row:not(.wa-selected):hover,.crm-inbox-row:not(.crm-inbox-selected):hover,.valle-stripe:hover{background-color:color-mix(in srgb,var(--primary) 12%,var(--card))!important}
 .wa-stage[data-tone="orange"]{background-color:#ffedd5;color:#9a3412}
 html[data-mode="dark"] .wa-stage[data-tone="orange"]{background-color:#573516;color:#fed7aa}
+
+/* Desktop: keep identity and commercial actions in a single header row, even when panes are resized. */
+@media (min-width: 1024px) {
+  .crm-thread { container-type: inline-size; container-name: crm-chat-thread; }
+  .crm-chat-header .crm-header-actions { max-width: 55%; }
+  .crm-chat-header .crm-thread-assignee { max-width: 9.5rem; }
+  @container crm-chat-thread (max-width: 520px) {
+    .crm-chat-header .crm-thread-session-timer { display: none; }
+    .crm-chat-header .crm-thread-assignee { max-width: 7rem; }
+  }
+  @container crm-chat-thread (max-width: 400px) {
+    .crm-chat-header .crm-thread-identity-avatar { display: none; }
+    .crm-chat-header .crm-thread-assignee { max-width: 5.5rem; }
+    .crm-chat-header .crm-thread-assignee > svg:first-child { display: none; }
+  }
+}

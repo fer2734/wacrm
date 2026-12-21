@@ -36,30 +36,40 @@ export function MonthTag({m,s}:{m?:string;s?:string}){
  const [now,next]=months();
  return <span className="wa-stage rounded px-1.5 py-0.5 text-[11px] font-semibold" data-tone={m<now?s==="Venta cerrada"?"gray":"red":m===now?"green":m===next?"orange":"blue"}>{monthName(m)}</span>
 }
-export function MonthEdit({k,m,disabled=false}:{k:string;m?:string;disabled?:boolean}){
+export function RegisterCallButton({k,disabled=false,withLabel=false,className=""}:{k:string;disabled?:boolean;withLabel?:boolean;className?:string}){
+ const {accountId}=useAuth();
+ const [busy,setBusy]=useState(false);
+ async function register(){
+  if(!accountId||disabled||busy||!confirm("¿Registrar un intento de contacto realizado hoy? Se cuenta un intento por día."))return;
+  setBusy(true);
+  try{
+   const {error}=await createClient().rpc("valle_sales_event",{p_account:accountId,p_key:k,p_action:"attempt",p_month:null});
+   if(error)throw error;
+   window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
+   window.dispatchEvent(new Event("wacrm:call-attempt-registered"));
+   if(k.startsWith("p:"))window.dispatchEvent(new CustomEvent("wacrm:cache-change",{detail:{table:"private_wa_chats",linkedNumber:k.split(":")[1]}}));
+   toast.success("Intento de hoy registrado");
+  }catch{toast.error("No se pudo registrar la llamada")}finally{setBusy(false)}
+ }
+ return <button type="button" disabled={disabled||busy} title="Registrar intento de contacto de hoy" aria-label="Registrar llamada" className={"inline-flex shrink-0 items-center justify-center rounded p-1 text-primary hover:bg-muted disabled:opacity-50 "+(withLabel?"lg:h-7 lg:whitespace-nowrap lg:border lg:border-primary/30 lg:px-2 lg:text-[11px] lg:font-medium ":"")+className} onClick={()=>void register()}><PhoneCall size={15} className={withLabel?"lg:hidden":""}/>{withLabel&&<span className="hidden lg:inline">{busy?"Guardando…":"Registrar Llamada"}</span>}</button>
+}
+export function MonthEdit({k,m,disabled=false,showCall=true}:{k:string;m?:string;disabled?:boolean;showCall?:boolean}){
  const {accountId}=useAuth();const [busy,setBusy]=useState(false);const [history,setHistory]=useState<{month:string;by:string;when:string}[]|null>(null);
- async function act(action:string,value?:string){
+ async function act(action:"month"|"history",value?:string){
  if(!accountId||busy)return;
- if(action==="attempt"&&!confirm("¿Registrar un intento de contacto realizado hoy? Se cuenta un intento por día."))return;
  setBusy(true);
  try{
  const {data,error}=await createClient().rpc("valle_sales_event",{p_account:accountId,p_key:k,p_action:action,p_month:value||null});
  if(error)throw error;
  if(action==="history")setHistory(data);
- else if(action==="attempt"){
-  window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
-  window.dispatchEvent(new Event("wacrm:call-attempt-registered"));
-  if(k.startsWith("p:"))window.dispatchEvent(new CustomEvent("wacrm:cache-change",{detail:{table:"private_wa_chats",linkedNumber:k.split(":")[1]}}));
-  toast.success("Intento de hoy registrado");
- }
  else{window.dispatchEvent(new CustomEvent("valle-month",{detail:{key:k,m:value||""}}));toast.success("Mes de ingreso guardado");}
  }catch{toast.error("No se pudo completar la acción")}finally{setBusy(false)}
  }
  const opts=months();
  return <span className="inline-flex max-w-full items-center gap-1 text-xs">
- <select disabled={disabled||busy} title="Mes de ingreso previsto" aria-label="Mes de ingreso previsto" className="h-7 rounded border bg-background px-1 text-[11px]" value={m||""} onChange={e=>void act("month",e.target.value)}><option value="">Mes de ingreso</option>{m&&!opts.includes(m)&&<option value={m} disabled>{monthName(m)}</option>}{opts.map(x=><option key={x} value={x}>{monthName(x)}</option>)}</select>
- <button type="button" disabled={disabled||busy} title="Historial del mes de ingreso" aria-label="Historial del mes de ingreso" className="p-1" onClick={()=>void act("history")}><History size={15}/></button>
- <button type="button" disabled={disabled||busy} title="Registrar intento de contacto de hoy" aria-label="Registrar intento de contacto de hoy" className="p-1" onClick={()=>void act("attempt")}><PhoneCall size={15}/></button>
+ <select disabled={disabled||busy} title="Mes de ingreso previsto" aria-label="Mes de ingreso previsto" className="h-7 min-w-0 rounded border bg-background px-1 text-[11px]" value={m||""} onChange={e=>void act("month",e.target.value)}><option value="">Mes de ingreso</option>{m&&!opts.includes(m)&&<option value={m} disabled>{monthName(m)}</option>}{opts.map(x=><option key={x} value={x}>{monthName(x)}</option>)}</select>
+ <button type="button" disabled={disabled||busy} title="Historial del mes de ingreso" aria-label="Historial del mes de ingreso" className="shrink-0 p-1" onClick={()=>void act("history")}><History size={15}/></button>
+ {showCall&&<RegisterCallButton k={k} disabled={disabled||busy}/>}
  <Dialog open={!!history} onOpenChange={v=>{if(!v)setHistory(null)}}><DialogContent><DialogHeader><DialogTitle>Historial del mes de ingreso</DialogTitle></DialogHeader><div className="max-h-[60vh] overflow-auto text-sm">{history?.length?history.map((h,n)=><div className="py-2 border-b" key={n}><b>{monthName(h.month)}</b> · {h.by} · {new Date(h.when).toLocaleString("es-AR")}</div>):"Sin cambios registrados"}</div></DialogContent></Dialog></span>
 }
 export function CopyPhone({phone}:{phone:string}){

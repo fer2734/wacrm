@@ -1,11 +1,11 @@
 "use client";
-import {MonthEdit,useMonths,refKey,stageError} from "@/components/inbox/sales-month";
+import {MonthEdit,RegisterCallButton,useMonths,refKey,stageError} from "@/components/inbox/sales-month";
 import {stageSaved} from "@/lib/inbox/stage-note";
 import {useStageNote} from "@/components/inbox/stage-note-dialog";
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import { GitBranch, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { useCan } from "@/hooks/use-can";
@@ -76,15 +76,17 @@ export function ConversationStage({ contactId,conversationId, reviewEnabled=true
   finally{setSaving(false);}
  }
  return <div className="crm-stage-row shrink-0 border-b border-border bg-card px-2 py-0.5">{dialog}
-  <div className="flex min-w-0 items-center gap-1.5">
-   <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-xs font-medium text-foreground"><GitBranch className="size-3.5 text-primary"/><span>Etapa</span></label>
-   {(loading||saving)&&<Loader2 className="size-4 animate-spin" aria-label={t("saving")}/>}
+  <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5">
+   <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-xs font-medium text-foreground">Etapa</label>
+   <div className="col-span-2 flex min-w-0 items-center gap-1 lg:col-span-1">
+   {(loading||saving)&&<Loader2 className="size-4 shrink-0 animate-spin" aria-label={t("saving")}/>}
    <select id={`sales-stage-${conversationId}`} value={stageId} disabled={!canEdit||loading||saving||failed||!stages.length} onChange={e=>void changeStage(e.target.value)} className="crm-compact-action h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
     {!stageId&&<option value="" disabled>{loading?t("loading"):t("chooseStage")}</option>}
     {stages.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
    </select>
+   </div>
+   {contactId&&<><div className="col-span-2 flex min-w-0 justify-end py-0.5 lg:col-span-full lg:row-start-2"><MonthEdit k={refKey(contactId)} m={monthMap[refKey(contactId)]} disabled={!canEdit} showCall={false}/></div><RegisterCallButton k={refKey(contactId)} disabled={!canEdit} withLabel className="justify-self-end lg:col-start-3 lg:row-start-1"/></>}
   </div>
-  {contactId&&<div className="flex justify-end py-0.5"><MonthEdit k={refKey(contactId)} m={monthMap[refKey(contactId)]} disabled={!canEdit}/></div>}
   {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")} <button type="button" className="underline text-primary" onClick={()=>{setFailed(false);setLoading(true);setRetry(n=>n+1);}}>Reintentar</button></p>}
  </div>;
 }

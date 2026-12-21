@@ -36,8 +36,6 @@ import {
   Clock,
   ArrowLeft,
   RefreshCw,
-  PanelRightOpen,
-  PanelRightClose,
   Copy,
   Pencil,
   CalendarPlus,
@@ -137,15 +135,7 @@ interface MessageThreadProps {
    * working; the button is only rendered when this is provided.
    */
   onRefresh?: () => void;
-  /**
-   * Desktop-only contact-panel toggle. The page owns the open/closed
-   * state (it's the one that renders the sidebar), so the thread just
-   * reflects it and asks the page to flip it. Both optional so existing
-   * callers keep working; the toggle button only renders when
-   * `onToggleContactPanel` is wired up.
-   */
-  contactPanelOpen?: boolean;
-  onToggleContactPanel?: () => void;
+
 }
 
 
@@ -183,8 +173,6 @@ export function MessageThread({
   onBack,
   resyncToken = 0,
   onRefresh,
-  contactPanelOpen,
-  onToggleContactPanel,
 }: MessageThreadProps) {
   const t = useTranslations("Inbox.messageThread");
   const tTimer = useTranslations("Inbox.sessionTimer");
@@ -1010,8 +998,8 @@ export function MessageThread({
     <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3 lg:flex-col lg:items-stretch lg:gap-1 lg:px-3 lg:py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3">
+      <div className="crm-chat-header z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3 lg:gap-1.5 lg:px-2 lg:py-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-3 lg:gap-1.5">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (
@@ -1024,7 +1012,7 @@ export function MessageThread({
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex">
+          <div className="crm-thread-identity-avatar hidden size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground sm:flex lg:size-8">
             {displayName.charAt(0).toUpperCase()}
           </div>
           <div className="flex min-w-0 flex-1 flex-col items-start gap-y-0.5">
@@ -1036,8 +1024,8 @@ export function MessageThread({
                 <Pencil className="size-3.5" />
               </button>
             </div>
-            <div className="crm-header-phone flex shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground lg:!text-[12px] lg:!font-bold">
-              <span className="select-text" title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
+            <div className="crm-header-phone flex max-w-full min-w-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground lg:!text-[12px] lg:!font-bold">
+              <span className="min-w-0 truncate select-text" title={displayPhone(contactHandle(contact))}>{displayPhone(contactHandle(contact))}</span>
               {phoneNumber && <button type="button" className="inline-flex size-6 shrink-0 items-center justify-center rounded text-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
                 aria-label="Copiar teléfono" title={`Copiar teléfono: ${localPhoneNumber}`}
                 onClick={() => void navigator.clipboard.writeText(localPhoneNumber).then(() => toast.success("Teléfono copiado")).catch(() => toast.error("No se pudo copiar el teléfono"))}>
@@ -1050,7 +1038,7 @@ export function MessageThread({
           <Badge
             variant="outline"
             className={cn(
-              "ml-1 hidden shrink-0 gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
+              "crm-thread-session-timer ml-1 hidden shrink-0 gap-1 border-border text-[10px] sm:inline-flex sm:ml-2 lg:ml-0",
               sessionInfo.expired ? "!hidden" : "text-primary"
             )}
           >
@@ -1059,42 +1047,15 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 pl-0 lg:flex-wrap lg:gap-1.5">
+        <div className="crm-header-actions flex shrink-0 items-center gap-1 pl-0 lg:min-w-0 lg:gap-1.5">
           <DropdownMenu><DropdownMenuTrigger type="button" aria-label="Más opciones del contacto" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted lg:hidden"><MoreVertical className="size-4"/></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onClick={()=>{setNameDraft(aliases[contact.id]||contact.name||"");setNameEditor(true);}}><Pencil className="mr-2 size-4"/>Editar nombre</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
           <button type="button" onClick={() => setAgendaOpen(true)}
             aria-label="Agendar seguimiento para este cliente"
             title="Agendar llamada, entrevista o seguimiento"
-            className="crm-header-action inline-flex size-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-10 sm:w-auto sm:px-2">
+            className="crm-header-action inline-flex size-8 shrink-0 items-center justify-center gap-1 rounded-lg border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 sm:h-10 sm:w-auto sm:px-2 lg:h-7 lg:rounded-md lg:px-1.5">
             <CalendarPlus className="size-4" />
             <span className="hidden text-xs font-semibold sm:inline">Agenda</span>
           </button>
-          {/* Contact-panel toggle — desktop only. The contact sidebar
-              eats a chunk of horizontal width that crowds the thread on
-              smaller laptops; this lets agents reclaim it when they just
-              want to read and reply. Hidden on mobile, where the sidebar
-              never renders as a permanent panel anyway. Issue #258. */}
-          {onToggleContactPanel && (
-            <button
-              type="button"
-              onClick={onToggleContactPanel}
-              aria-label={
-                contactPanelOpen ? t("hideContactPanel") : t("showContactPanel")
-              }
-              title={contactPanelOpen ? t("hideContact") : t("showContact")}
-              aria-pressed={contactPanelOpen}
-              className={cn(
-                "hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground lg:inline-flex",
-                contactPanelOpen ? "text-primary" : "text-muted-foreground",
-              )}
-            >
-              {contactPanelOpen ? (
-                <PanelRightClose className="h-4 w-4" />
-              ) : (
-                <PanelRightOpen className="h-4 w-4" />
-              )}
-            </button>
-          )}
-
           {/* Manual refresh — forces a refetch of the messages + the
               conversation list (the parent bumps its resyncToken). Useful
               when realtime missed an event or the agent just wants to be
@@ -1108,7 +1069,7 @@ export function MessageThread({
               aria-label={t("refreshConversation")}
               title={t("refresh")}
               className={cn(
-                "hidden h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60 sm:inline-flex",
+                "hidden h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60 sm:inline-flex lg:hidden",
               )}
             >
               <RefreshCw
@@ -1124,12 +1085,12 @@ export function MessageThread({
               aria-label="Asignar cliente a otro asesor"
               title="Asignar cliente a otro asesor"
               className={cn(
-                "inline-flex h-8 items-center justify-center gap-0.5 rounded-md px-1 text-xs hover:bg-muted sm:h-7 sm:gap-1 sm:px-2",
+                "crm-thread-assignee inline-flex h-8 min-w-0 items-center justify-center gap-0.5 rounded-md px-1 text-xs hover:bg-muted sm:h-7 sm:gap-1 sm:px-2 lg:px-1.5",
                 assignedAgentId ? "text-primary" : "text-muted-foreground"
               )}
             >
               <UserPlus className="h-3 w-3" />
-              <span className="hidden max-w-40 truncate sm:inline" title={assignLabel}>{assignLabel}</span>
+              <span className="hidden max-w-40 min-w-0 truncate sm:inline lg:max-w-28" title={assignLabel}>{assignLabel}</span>
               <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -1184,6 +1145,7 @@ export function MessageThread({
               )}
             </DropdownMenuContent>
           </DropdownMenu>}
+          {!(canManageMembers||canTransferOwn)&&<span className="crm-thread-assignee hidden h-7 min-w-0 items-center gap-1 rounded-md bg-muted px-1.5 text-xs font-medium text-foreground lg:inline-flex" title={assignedAgentId?assignLabel:"Sin asesor asignado"}><UserPlus className="size-3 shrink-0"/><span className="max-w-28 min-w-0 truncate">{assignedAgentId?assignLabel:"Sin asignar"}</span></span>}
         </div>
       </div>
 

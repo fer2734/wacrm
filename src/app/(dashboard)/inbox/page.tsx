@@ -25,9 +25,6 @@ import {
   prependOlderMessages,
 } from "@/lib/inbox/optimistic-messages";
 
-// Remembers the agent's show/hide choice for the desktop contact panel
-// across reloads and sessions (device-scoped, like the theme prefs).
-const CONTACT_PANEL_STORAGE_KEY = "wacrm:inbox:contact-panel-open";
 const PANE_WIDTH_KEY = "wacrm:inbox:pane-widths";
 const clampWidth = (value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
 type PaneSide = "list"|"details";
@@ -93,15 +90,6 @@ function InboxPageInner() {
     return () => clearInterval(timer);
   }, [isAgent]);
 
-  /**
-   * Whether the desktop contact sidebar (tags / deals / notes) is shown.
-   * Defaults to `true` (the historical behaviour) and is restored from
-   * localStorage after mount. We deliberately do NOT read localStorage in
-   * the initializer: the server renders with `true`, so reading a stored
-   * `false` synchronously would produce a hydration mismatch. The effect
-   * below reconciles to the stored value right after mount instead.
-   */
-  const [contactPanelOpen, setContactPanelOpen] = useState(true);
   const [desktop,setDesktop]=useState(false);
   useEffect(()=>{
     const media=window.matchMedia("(min-width: 1024px)");
@@ -120,26 +108,6 @@ function InboxPageInner() {
     const observer=new ResizeObserver(()=>setAvailableWidth(el.clientWidth));observer.observe(el);setAvailableWidth(el.clientWidth);return()=>observer.disconnect();
   },[]);
   useEffect(()=>{if(paneReady){try{localStorage.setItem(PANE_WIDTH_KEY,JSON.stringify(paneWidths));}catch{}}},[paneWidths,paneReady]);
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(CONTACT_PANEL_STORAGE_KEY);
-      if (stored !== null) setContactPanelOpen(stored === "true");
-    } catch {
-      // localStorage can throw in private-browsing / sandboxed contexts.
-    }
-  }, []);
-
-  const handleToggleContactPanel = useCallback(() => {
-    setContactPanelOpen((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(CONTACT_PANEL_STORAGE_KEY, String(next));
-      } catch {
-        // Persistence is best-effort; ignore storage failures.
-      }
-      return next;
-    });
-  }, []);
 
   // Fire the deep-link auto-select exactly once per URL — subsequent
   // list refreshes (realtime, manual refetch) must not snap the user
@@ -687,7 +655,7 @@ function InboxPageInner() {
   // it back to the list. On lg+ both panes render side-by-side as
   // before, unchanged.
   const hasActiveConv = !!activeConversation;
-  const showDetails=desktop&&contactPanelOpen&&!!activeContact;
+  const showDetails=desktop&&!!activeContact;
   const minList=180,minDetails=200;
   const minThread=300;
   const budget=Math.max(minList+(showDetails?minDetails:0),availableWidth-minThread-(showDetails?12:6));
@@ -761,15 +729,10 @@ function InboxPageInner() {
             onBack={handleCloseConversation}
             resyncToken={resyncToken}
             onRefresh={handleManualRefresh}
-            contactPanelOpen={contactPanelOpen}
-            onToggleContactPanel={handleToggleContactPanel}
           />
         </div>
 
-        {/* Right panel: Contact sidebar — desktop only, and only when the
-            agent hasn't collapsed it via the thread-header toggle (#258).
-            On mobile it's always hidden (the `lg:block` below), so the
-            toggle — which is itself desktop-only — never affects it. */}
+        {/* Right panel: Contact sidebar, always visible on desktop. */}
         {showDetails && (
           <>
             <PaneDivider side="details" width={detailsWidth} min={minDetails} max={detailsMax} onResize={v=>resizePane("details",v)} />
