@@ -36,6 +36,7 @@ function ContactDetails({contact,conversationId}:{contact:Contact;conversationId
  </div>
  </details>
  <StageHistory contactId={contact.id}/>
+ <CallHistory contactId={contact.id}/>
  <TaskEditor open={open} onOpenChange={setOpen} task={editing} contact={contact}/></aside>;
 }
 
@@ -54,5 +55,31 @@ function StageHistory({contactId}:{contactId:string}){
  {rows?.length===0&&<p className="text-[10px] text-muted-foreground">Todavía no hay cambios registrados.</p>}
  {!!rows?.length&&<div className="max-h-28 space-y-0.5 overflow-y-auto pr-1">{rows.map(row=>{const at=new Date(row.changed_at);return <div key={row.id} className="border-b border-border/60 py-1 last:border-0"><time dateTime={row.changed_at} className="block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(at)} · {historyTime.format(at)}</time><p className="break-words text-[11px] leading-tight">{row.event_type==="assignment"&&<span className="font-medium text-primary">Derivación · </span>}<span className="text-muted-foreground">{row.previous_stage||'Sin estado'} → </span><span className="font-medium">{row.new_stage}</span>{row.event_type==="assignment"&&row.actor_name&&<span className="block text-[10px] text-muted-foreground">Por {row.actor_name}</span>}</p></div>})}</div>}
  {rows?.length===50&&<p className="mt-1 text-[10px] text-muted-foreground">Últimos 50 cambios.</p>}
+ </section>;
+}
+
+type CallHistoryRow={id:string;happened:string;advisor:string|null};
+type CallHistoryPage={total:number;rows:CallHistoryRow[]};
+const CALL_PAGE_SIZE=25;
+function CallHistory({contactId}:{contactId:string}){
+ const {accountId,user,accountRole}=useAuth();
+ const [offset,setOffset]=useState(0);
+ const load=useCallback(async(signal:AbortSignal)=>{
+  const {data,error}=await createClient().rpc('valle_call_history',{p_account:accountId!,p_contact:contactId,p_offset:offset}).abortSignal(signal);
+  if(error)throw error;
+  return (data??{total:0,rows:[]}) as CallHistoryPage;
+ },[accountId,contactId,offset]);
+ const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['call-history',accountId,user.id,accountRole,contactId,offset]):'',load,events:['wacrm:call-attempt-registered'],tables:['deals'],interval:120000});
+ const result=r.data,rows=result?.rows??[],total=result?.total??0;
+ return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Registro de llamadas">
+  <h4 className="mb-1 text-xs font-semibold">Registro de llamadas{result?(' ('+total+')'):''}</h4>
+  {!result&&(r.loading?<p className="text-[10px] text-muted-foreground">Cargando llamadas…</p>:<p className="text-[10px] text-muted-foreground">No se pudo cargar el registro.</p>)}
+  {result&&total===0&&<p className="text-[10px] text-muted-foreground">Sin llamadas registradas.</p>}
+  {!!rows.length&&<div className="max-h-32 space-y-0.5 overflow-y-auto pr-1" aria-label="Intentos de llamada registrados">{rows.map(row=><article key={row.id} className="flex min-w-0 items-start gap-1.5 border-b border-border/60 py-1 last:border-0"><Phone className="mt-0.5 size-3 shrink-0 text-primary" aria-hidden="true"/><div className="min-w-0 flex-1"><time dateTime={row.happened} className="block text-[10px] font-medium tabular-nums text-foreground">{historyDate.format(new Date(row.happened))} · {historyTime.format(new Date(row.happened))}</time><p className="break-words text-[10px] text-muted-foreground">{row.advisor?.trim()||'Asesor no disponible'}</p></div></article>)}</div>}
+  {result&&total>CALL_PAGE_SIZE&&<nav aria-label="Páginas del registro de llamadas" className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+   <button type="button" disabled={offset===0} className="rounded px-1 text-primary hover:bg-muted disabled:opacity-40" onClick={()=>setOffset(v=>Math.max(0,v-CALL_PAGE_SIZE))}>Recientes</button>
+   <span className="tabular-nums text-muted-foreground">{Math.floor(offset/CALL_PAGE_SIZE)+1}/{Math.ceil(total/CALL_PAGE_SIZE)}</span>
+   <button type="button" disabled={offset+CALL_PAGE_SIZE>=total} className="rounded px-1 text-primary hover:bg-muted disabled:opacity-40" onClick={()=>setOffset(v=>v+CALL_PAGE_SIZE)}>Anteriores</button>
+  </nav>}
  </section>;
 }
