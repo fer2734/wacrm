@@ -1,5 +1,5 @@
 "use client";
-import {stageNote} from "@/lib/inbox/stage-note";
+import {useStageNote} from "@/components/inbox/stage-note-dialog";
 
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
 import { useState, useEffect, useRef } from "react";
@@ -60,6 +60,7 @@ export function DealForm({
   defaultStageId,
   onSaved,
 }: DealFormProps) {
+  const {ask,dialog}=useStageNote(open?(deal?.id??"new"):"closed");
   const t = useTranslations("Pipelines.form");
   const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
@@ -189,7 +190,7 @@ export function DealForm({
       toast.error(t("toastRequired"));
       return;
     }
-    const reason=deal?.stage_id===stageId?"":stageNote(stages.find(s=>s.id===stageId)?.name);if(reason===null)return;
+    const reason=deal?.stage_id===stageId?"":await ask(stages.find(s=>s.id===stageId)?.name);if(reason===null)return;
     setSaving(true);
 
     const payload = {
@@ -288,7 +289,7 @@ export function DealForm({
         side="right"
         className="bg-popover border-border text-popover-foreground sm:max-w-lg w-full p-0"
       >
-        <div className="flex h-full flex-col">
+        {dialog}<div className="flex h-full flex-col">
           <SheetHeader className="border-b border-border/50 p-4">
             <SheetTitle className="text-popover-foreground">
               {deal ? t("editDeal") : t("newDeal")}

@@ -1,6 +1,7 @@
 "use client";
 import {MonthEdit,useMonths,refKey,stageError} from "@/components/inbox/sales-month";
-import {stageNote,stageSaved} from "@/lib/inbox/stage-note";
+import {stageSaved} from "@/lib/inbox/stage-note";
+import {useStageNote} from "@/components/inbox/stage-note-dialog";
 import {loadStageCatalog} from "@/lib/inbox/stage-catalog";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -12,6 +13,7 @@ import {useAuth} from "@/hooks/use-auth";
 import type { PipelineStage } from "@/types";
 
 export function ConversationStage({ contactId,conversationId, reviewEnabled=true }: { contactId?:string;conversationId: string; reviewEnabled?: boolean }) {
+ const {ask,dialog}=useStageNote(conversationId);
  const t=useTranslations("SalesFunnel");
  const instanceId=useId();
  const supabase=useMemo(()=>createClient(),[]);
@@ -62,7 +64,7 @@ export function ConversationStage({ contactId,conversationId, reviewEnabled=true
  },[load,supabase,conversationId,instanceId,reviewEnabled,retry]);
  async function changeStage(next:string){
   if(!next||saving||!canEdit)return;
-  const chosenStage=stages.find(s=>s.id===next)?.name;const reason=stageNote(chosenStage);if(reason===null)return;setSaving(true);
+  const chosenStage=stages.find(s=>s.id===next)?.name;const reason=await ask(chosenStage);if(reason===null)return;setSaving(true);
   try {
    const {error}=reason?await supabase.rpc("valle_stage_note",{p_stage:next,p_note:reason,p_conversation:conversationId}):await supabase.rpc("set_conversation_stage",{p_conversation_id:conversationId,p_stage_id:next});
    if(error)throw error;
@@ -73,7 +75,7 @@ export function ConversationStage({ contactId,conversationId, reviewEnabled=true
   }catch(e){toast.error(stageError(e));}
   finally{setSaving(false);}
  }
- return <div className="crm-stage-row shrink-0 border-b border-border bg-card px-2 py-0.5">
+ return <div className="crm-stage-row shrink-0 border-b border-border bg-card px-2 py-0.5">{dialog}
   <div className="flex min-w-0 items-center gap-1.5">
    <label htmlFor={`sales-stage-${conversationId}`} className="flex shrink-0 items-center gap-1 text-xs font-medium text-foreground"><GitBranch className="size-3.5 text-primary"/><span>Etapa</span></label>
    {(loading||saving)&&<Loader2 className="size-4 animate-spin" aria-label={t("saving")}/>}

@@ -1,11 +1,14 @@
 import {toast} from "sonner";
-export function stageNote(name?:string){
- if(!name||!["no interesado","seguimiento futuro","próximo a cierre"].includes(name.trim().toLowerCase()))return "";
- const note=window.prompt(name+" · Nota obligatoria\n"+(name.toLowerCase().startsWith("no")?"¿Por qué no le interesa?":name.toLowerCase().startsWith("próximo")?"¿Qué falta para cerrar la venta?":"¿Qué acordaron y cuándo vas a retomar el contacto?"));
- if(note===null)return null;
- if(!note.trim()||note.trim().length>2000){toast.error("Ingresá una nota de 1 a 2000 caracteres para cambiar la etapa.");return null;}
- return note.trim();
+
+export function stageNoteQuestion(name?:string){
+ switch(name?.trim().toLocaleLowerCase("es-AR")){
+  case "no interesado": return "¿Por qué no le interesa?";
+  case "seguimiento futuro": return "¿Qué acordaron y cuándo vas a retomar el contacto?";
+  case "próximo a cierre": return "¿Qué falta para cerrar la venta?";
+  default: return null;
+ }
 }
+export function validStageNote(value:string){return value.trim().length>0&&value.trim().length<=2000;}
 
 export function stageSaved(name?:string,message?:string){
  if(name?.trim().toLowerCase()==="entrevista pactada"){

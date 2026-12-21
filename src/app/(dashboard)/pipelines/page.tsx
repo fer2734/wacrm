@@ -1,6 +1,6 @@
 "use client";
 import {SalesMatrix} from "@/components/inbox/sales-matrix";
-import {stageNote} from "@/lib/inbox/stage-note";
+import {useStageNote} from "@/components/inbox/stage-note-dialog";
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -54,6 +54,7 @@ const SPEC_DEFAULT_STAGES = [
 
 export default function PipelinesPage(){return <SalesMatrix/>}
 function OriginalPipelinesPage() {
+  const {ask,dialog}=useStageNote();
   const t = useTranslations("Pipelines.page");
   const tGate = useTranslations("GatedButton");
   const supabase = createClient();
@@ -245,7 +246,7 @@ function OriginalPipelinesPage() {
 
   const handleDealMoved = useCallback(
     async (dealId: string, newStageId: string) => {
-      const reason=stageNote(stages.find(s=>s.id===newStageId)?.name);if(reason===null){void refreshDeals();return;}
+      const reason=await ask(stages.find(s=>s.id===newStageId)?.name);if(reason===null){void refreshDeals();return;}
       // Optimistic update — board already animated; just persist.
       setDeals((prev) =>
         prev.map((d) => (d.id === dealId ? { ...d, stage_id: newStageId, status: stages.find(s => s.id === newStageId)?.deal_status ?? d.status } : d)),
@@ -259,7 +260,7 @@ function OriginalPipelinesPage() {
         refreshDeals();
       }
     },
-    [supabase, refreshDeals, t, stages],
+    [supabase, refreshDeals, t, stages, ask],
   );
 
   const handleAddDeal = useCallback(
@@ -351,7 +352,7 @@ function OriginalPipelinesPage() {
   }
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="min-w-0 space-y-5">{dialog}
       <div><h1 className="text-2xl font-bold text-foreground">{isAgent ? sales("myFunnel") : sales("title")}</h1>
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{isAgent ? sales("agentHint") : sales("teamHint")}</p></div>
       {/* Header */}
