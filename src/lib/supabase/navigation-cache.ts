@@ -25,8 +25,11 @@ const reads:Record<string,string[]> = {
  rpc_valle_admin_chat_metrics_v3:["conversations","contacts","deals","messages","private_activity","advisor_tasks","contact_notes","contact_stage_history","conversation_archives"],
  rpc_valle_sales_dashboard:["conversations","deals","advisor_tasks","contact_stage_history"],
  rpc_crm_visible_contact_aliases:["contact_aliases","conversations","contacts"],
+ rpc_valle_months:["valle_sales_events","conversations","private_wa_chats","private_wa_inboxes","profiles"],
+ rpc_get_conversation_intake_summary:["flow_runs","conversations"],
 };
-const nonMutatingRpc=new Set(["internal_chat_unread","can_transfer_own_crm","valle_supervisor_chat_detail","private_wa_chat_cache_versions","private_wa_message_cache_versions","inbox_list_delta","touch_presence","claim_my_agenda_notifications"]);
+// Read-only RPCs must never clear the cache or consume the reserved write lane.
+const nonMutatingRpc=new Set(["valle_matrix","valle_private_first","valle_agenda_target","search_conversation_bot_summary","internal_chat_unread","can_transfer_own_crm","valle_supervisor_chat_detail","private_wa_chat_cache_versions","private_wa_message_cache_versions","inbox_list_delta","touch_presence","claim_my_agenda_notifications"]);
 type Saved={body:ArrayBuffer;status:number;statusText:string;headers:[string,string][];expires:number;resource:string};
 type Pending={promise:Promise<Saved>;resource:string};
 const gate=createRequestGate();
@@ -63,12 +66,15 @@ async function fetchNavigation(input:RequestInfo|URL,init:RequestInit|undefined,
  const rpc=path.startsWith("rpc/"),resource=rpc?"rpc_"+path.slice(4):path;
  const reading=method==="GET"||method==="HEAD"||(rpc&&(!!reads[resource]||nonMutatingRpc.has(path.slice(4))));
  const background=["rpc_touch_presence","rpc_claim_my_agenda_notifications","rpc_internal_chat_unread","rpc_valle_contact_activity_v2"].includes(resource);
- const lane:Lane=background?"background":reading?"interactive":"write";
+ const foreground=reading&&["messages","private_wa_messages","rpc_inbox_message_delta","conversations","private_wa_chats","conversation_archives"].includes(resource);
+ const lane:Lane=background?"background":foreground?"foreground":reading?"interactive":"write";
  const send=(options?:RequestInit)=>gate.run(lane,()=>fetch(input,reading?{...options,signal:readTimeoutSignal(20000,options?.signal)}:options),options?.signal??undefined);
 
  // A conversation window must remain fresh; other detail reads may share
  // the permission-scoped cache while the invalidation channels are live.
- const freshRead=resource==="messages"||resource==="private_wa_messages"||resource==="rpc_inbox_message_delta";
+ // These RPCs share simultaneous reads only. Do not persist summaries or
+ // months, because not every underlying table sends a realtime invalidation.
+ const freshRead=["messages","private_wa_messages","rpc_inbox_message_delta","rpc_get_conversation_intake_summary","rpc_valle_months"].includes(resource);
  const detailRead=method==="GET"&&(resource==="private_wa_notes"||resource==="contact_notes"||resource==="contact_stage_history"||((resource==="deals"||resource==="conversation_archives")&&url.searchParams.has("conversation_id")));
  // Keep direct list fetches cancellable. Activity reads instead use the
  // session-scoped, permission-checked single-flight cache below: concurrent

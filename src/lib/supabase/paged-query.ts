@@ -70,3 +70,20 @@ export async function fetchAllInChunks<T, V>(
   }
   return rows;
 }
+
+/** A counted first page avoids an otherwise redundant empty round trip.
+ * Continue by actual row count, not the requested range, if the server caps rows. */
+export async function fetchCountedPages<T>(
+ fetchPage:(from:number,to:number,count:boolean)=>PromiseLike<PageResult<T>&{count?:number|null}>,
+ pageSize=500,
+):Promise<T[]> {
+ const rows:T[]=[];let total:number|null=null;
+ for(;;){
+  const {data,error,count}=await fetchPage(rows.length,rows.length+pageSize-1,rows.length===0);
+  if(error)throw new Error(error.message);
+  if(!data?.length)return rows;
+  if(rows.length===0&&typeof count==="number")total=count;
+  rows.push(...data);
+  if(total!==null&&rows.length>=total)return rows;
+ }
+}

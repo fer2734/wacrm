@@ -4,6 +4,7 @@ import {
   chunk,
   fetchAllInChunks,
   fetchAllPages,
+  fetchCountedPages,
   fetchPagesUpTo,
   IN_CHUNK_SIZE,
   PAGE_SIZE,
@@ -130,4 +131,15 @@ describe('fetchPagesUpTo', () => {
     });
     await expect(fetchPagesUpTo(failing, 10)).rejects.toThrow('boom');
   });
+});
+
+it("loads a small counted list with just one request",async()=>{
+ let calls=0;
+ const rows=await fetchCountedPages(async()=>{calls++;return {data:[1,2,3],count:3,error:null};});
+ expect(rows).toEqual([1,2,3]);expect(calls).toBe(1);
+});
+it("uses the actual row count when the server caps a counted list",async()=>{
+ const {fetchPage,calls}=cappedSource(356,100);
+ const rows=await fetchCountedPages(async(from,to,count)=>({...await fetchPage(from,to),count:count?356:null}));
+ expect(rows).toHaveLength(356);expect(calls).toHaveLength(4);
 });

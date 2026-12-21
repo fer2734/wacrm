@@ -1,7 +1,7 @@
 "use client";
 
 import { createClient } from "@/lib/supabase/client";
-import { fetchAllPages } from "@/lib/supabase/paged-query";
+import { fetchCountedPages } from "@/lib/supabase/paged-query";
 import type { PipelineStage } from "@/types";
 
 // A small, identity-scoped catalog cache: labels rarely change but many
@@ -18,8 +18,8 @@ export async function loadStageCatalog(accountId:string,userId:string):Promise<P
  const next:Entry={key,expires:0};
  entry=next;
  const db=createClient();
- next.pending=fetchAllPages<PipelineStage>((from,to)=>db.from("pipeline_stages")
-   .select("*").order("position").order("id").range(from,to))
+ next.pending=fetchCountedPages<PipelineStage>((from,to,count)=>db.from("pipeline_stages")
+   .select("*",count?{count:"exact"}:undefined).order("position").order("id").range(from,to))
   .then(rows=>{next.value=rows;next.expires=Date.now()+TTL;return rows;})
   .finally(()=>{next.pending=undefined;});
  return next.pending;

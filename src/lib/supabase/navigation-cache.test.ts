@@ -26,3 +26,18 @@ it("does not retry after switching roles",async()=>{
  setNavigationScope("a:u:supervisor",true);release(new Response('["stale"]'));
  await expect(result).rejects.toThrow("Session or permissions changed");expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it("does not invalidate a cached conversation after a read-only month or summary call",async()=>{
+ vi.useFakeTimers();const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const convo="https://example.test/rest/v1/conversations";
+ await navigationFetch(convo,init);
+ await navigationFetch("https://example.test/rest/v1/rpc/valle_months",{...init,method:"POST",body:"{}"});
+ await navigationFetch("https://example.test/rest/v1/rpc/get_conversation_intake_summary",{...init,method:"POST",body:"{}"});
+ await navigationFetch(convo,init);expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it("shares concurrent summary reads but revalidates subsequent requests",async()=>{
+ vi.useFakeTimers();const fetcher=vi.fn(async()=>new Response("{}"));vi.stubGlobal("fetch",fetcher);
+ const summary="https://example.test/rest/v1/rpc/get_conversation_intake_summary";
+ const options={...init,method:"POST",body:"{}"};await Promise.all([navigationFetch(summary,options),navigationFetch(summary,options)]);
+ expect(fetcher).toHaveBeenCalledTimes(1);await navigationFetch(summary,options);expect(fetcher).toHaveBeenCalledTimes(2);
+});

@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { fetchAllInChunks, fetchAllPages } from "@/lib/supabase/paged-query";
+import { fetchCountedPages } from "@/lib/supabase/paged-query";
 import { matchesSalesFilters } from "@/lib/inbox/sales-filters";
 import {
   CONVERSATION_SELECT,
@@ -24,7 +24,7 @@ import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
 import {messagePreview} from "@/lib/whatsapp-display";
 import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS} from "@/components/inbox/chat-list-content";
-import {useContactActivity,mostRecent,type ContactActivity} from "@/lib/inbox/contact-activity";
+import {useListAgenda} from "@/lib/agenda/use-list-agenda";
 import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
@@ -103,7 +103,7 @@ export function ConversationList({
   const [showArchives, setShowArchives] = useState(false);
   const [menuConversation, setMenuConversation] = useState<Conversation | null>(null);
   const [agendaContact,setAgendaContact]=useState<{id:string;name?:string|null;phone?:string|null}|null>(null);
-  const activity=useContactActivity(conversations.map(c=>c.id),accountId&&user?.id?accountId+":"+user.id:"",!paused);
+  const agenda=useListAgenda(paused?null:accountId,user?.id,accountRole==="admin"||accountRole==="owner");
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [privateChoices,setPrivateChoices]=useState<{id:string;name:string;linked_number:string|null}[]>([]);
   const [privateLoading,setPrivateLoading]=useState(false);
@@ -126,20 +126,34 @@ export function ConversationList({
     }catch{toast.error("No se pudieron consultar tus bandejas privadas");}finally{setPrivateLoading(false);}
   }
 
-  const assignmentsKey=useMemo(()=>conversations.map(c=>c.id+":"+(c.assigned_at??"")).sort().join(","),[conversations]);
   useEffect(() => {
     if (paused || !user?.id || !accountId) return;
-    let cancelled = false;
+    let cancelled=false,running=false,rerun=false,initial=true;
+    let timer:ReturnType<typeof setTimeout>|undefined;
     const controller=new AbortController();
-    void createClient().from("conversation_archives").select("conversation_id")
-      .eq("user_id", user.id).eq("account_id",accountId).abortSignal(controller.signal).then(({data,error}) => {
-        if(cancelled) return;
-        if(error) toast.error("No se pudieron cargar los chats archivados");
-        else setArchivedIds(new Set((data ?? []).map(row => row.conversation_id)));
-        setArchivesLoaded(true);
-      });
-    return () => { cancelled = true; controller.abort(); };
-  }, [user?.id, accountId, assignmentsKey, paused]);
+    const refresh=async()=>{
+      if(cancelled)return;
+      if(running){rerun=true;return;}
+      running=true;
+      try{
+        const {data,error}=await createClient().from("conversation_archives").select("conversation_id")
+          .eq("user_id",user.id).eq("account_id",accountId).abortSignal(controller.signal);
+        if(cancelled)return;
+        if(error){if(initial)toast.error("No se pudieron cargar los chats archivados");}
+        else setArchivedIds(new Set((data??[]).map(row=>row.conversation_id)));
+        setArchivesLoaded(true);initial=false;
+      }finally{
+        running=false;
+        if(rerun&&!cancelled){rerun=false;schedule();}
+      }
+    };
+    const schedule=()=>{if(cancelled||timer||document.visibilityState!=="visible")return;timer=setTimeout(()=>{timer=undefined;void refresh();},600);};
+    const changed=(event:Event)=>{const c=(event as CustomEvent).detail;if(c?.table==="conversation_archives"||c?.table==="*"||(c?.table==="conversation_row"&&c.structural))schedule();};
+    void refresh();
+    const interval=setInterval(schedule,120000);
+    window.addEventListener("wacrm:cache-change",changed);window.addEventListener("focus",schedule);
+    return()=>{cancelled=true;controller.abort();if(timer)clearTimeout(timer);clearInterval(interval);window.removeEventListener("wacrm:cache-change",changed);window.removeEventListener("focus",schedule);};
+  }, [user?.id, accountId, paused]);
 
   const changeArchived = useCallback(async (conv: Conversation, archive: boolean) => {
     if (!user?.id || !accountId || archiveBusy) return;
@@ -231,20 +245,23 @@ export function ConversationList({
       const version = ++request;
       try {
         const [deals, stages] = await Promise.all([
-          fetchAllInChunks<{conversation_id:string|null;stage_id:string;stage_reviewed_at:string|null},string>(
-            conversationIds,
-            (ids,from,to) => supabase.from("deals")
-              .select("conversation_id,stage_id,created_at,stage_reviewed_at")
-              .eq("account_id",accountId).in("conversation_id",ids)
-              .order("created_at").order("id").range(from,to).abortSignal(controller.signal)
-          ),
+          conversationIds.length?fetchCountedPages<{conversation_id:string|null;stage_id:string;stage_reviewed_at:string|null}>(
+            (from,to,count) => {
+              let q=supabase.from("deals")
+                .select("conversation_id,stage_id,created_at,stage_reviewed_at,conversation:conversations!inner(assigned_agent_id)",count?{count:"exact"}:undefined)
+                .eq("account_id",accountId);
+              if(accountRole==="agent")q=q.eq("conversation.assigned_agent_id",user.id);
+              return q.order("created_at").order("id").range(from,to).abortSignal(controller.signal);
+            }
+          ):Promise.resolve([]),
           loadStageCatalog(accountId,user.id)
         ]);
         if (cancelled || version !== request) return;
         const stagesById = new Map(stages.map(item=>[item.id,item]));
+        const visible=new Set(conversationIds);
         const next: Record<string, SalesStageLabel> = {};
         for (const deal of deals) {
-          if (!deal.conversation_id || next[deal.conversation_id]) continue;
+          if (!deal.conversation_id || !visible.has(deal.conversation_id) || next[deal.conversation_id]) continue;
           const stage = stagesById.get(deal.stage_id);
           if (stage) next[deal.conversation_id] = {...stage,reviewedAt:deal.stage_reviewed_at};
         }
@@ -285,7 +302,7 @@ export function ConversationList({
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("wacrm:cache-change",changed);
     };
-  }, [conversationIdsKey,accountId,user?.id,paused]);
+  }, [conversationIdsKey,accountId,accountRole,user?.id,paused]);
 
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
@@ -652,7 +669,7 @@ export function ConversationList({
                 key={conv.id}
                 conversation={conv}
                 salesStage={salesStages[conv.id]} month={monthMap[refKey(conv.contact_id)]}
-                contactActivity={activity[conv.id]}
+                agendaAt={conv.assigned_agent_id&&conv.contact_id?agenda.assignedContacts[conv.assigned_agent_id+":"+conv.contact_id]:undefined}
                 assigneeName={canManageMembers ? (conv.assigned_agent_id ? assigneeNames[conv.assigned_agent_id] || 'Asesor asignado' : 'Sin asignar') : undefined}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
@@ -693,7 +710,7 @@ interface ConversationItemProps {
   month?:string;
   conversation: Conversation;
   salesStage?: SalesStageLabel;
-  contactActivity?: ContactActivity;
+  agendaAt?: string;
   assigneeName?: string;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
@@ -705,7 +722,7 @@ interface ConversationItemProps {
 function ConversationItem({month,
   conversation,
   salesStage,
-  contactActivity,
+  agendaAt,
   assigneeName,
   isActive,
   onSelect,
@@ -734,7 +751,6 @@ function ConversationItem({month,
   }, [onSelect, conversation]);
 
   const privateDerivation=!!conversation.assigned_at&&conversation.private_derivation_at===conversation.assigned_at;
-  const lastMessageAt=mostRecent(conversation.last_message_at,contactActivity?.last_message_at);
 
   return (
     <div role="button" tabIndex={0}
@@ -753,7 +769,7 @@ function ConversationItem({month,
       )}
     >
       <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} preview={messagePreview(conversation.last_message_text ?? null)||t("noMessagesYet")} unread={conversation.unread_count}
-        messageAt={lastMessageAt} stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={contactActivity?.next_followup_at}
+        stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={agendaAt}
         nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
         <ChatListStage name={salesStage?.name??"Sin estado"}/><MonthTag m={month} s={salesStage?.name}/>
         {assigneeName&&<span className="max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] font-medium" title={assigneeName}>{assigneeName}</span>}

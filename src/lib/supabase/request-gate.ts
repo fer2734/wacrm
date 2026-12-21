@@ -1,16 +1,16 @@
 // Bound simultaneous REST work per browser. Background work cannot consume
 // every slot; mutations can take a reserved slot even while reads are busy.
-export type Lane = "interactive" | "background" | "write";
+export type Lane = "foreground" | "interactive" | "background" | "write";
 type Job = {lane: Lane; start: () => void; reject: (error: unknown) => void; signal?: AbortSignal; abort: () => void};
 export function createRequestGate(readLimit = 3, backgroundLimit = 1) {
   let active = 0, background = 0;
   const queue: Job[] = [];
-  const order: Lane[] = ["write", "interactive", "background"];
+  const order: Lane[] = ["write", "foreground", "interactive", "background"];
   const abortError = (signal?: AbortSignal) => signal?.reason ?? new DOMException("Aborted", "AbortError");
   function drain() {
     for (;;) {
       const index = order.map(lane => queue.findIndex(job => job.lane === lane &&
-        (lane === "write" ? active < readLimit + 1 : active < readLimit) &&
+        (lane === "write" ? active < readLimit + 2 : lane === "foreground" ? active < readLimit + 1 : active < readLimit) &&
         (lane !== "background" || background < backgroundLimit))).find(i => i >= 0);
       if (index === undefined) return;
       const [job] = queue.splice(index,1);
