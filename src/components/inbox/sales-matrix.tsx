@@ -42,7 +42,7 @@ export function SalesMatrix(){
   setRows(r.data||[]);setStages(c.data||[]);
   if(position.current)requestAnimationFrame(()=>{if(table.current)table.current.scrollTop=position.current;position.current=0});
  },[db,accountId,ready,box]);
- useEffect(()=>{setLoaded(false);void refresh();const sync=()=>void refresh();const timer=setInterval(()=>{if(!document.hidden)sync()},60000);window.addEventListener("focus",sync);window.addEventListener("wacrm-agenda-changed",sync);return()=>{seq.current++;clearInterval(timer);window.removeEventListener("focus",sync);window.removeEventListener("wacrm-agenda-changed",sync)}},[refresh]);
+ useEffect(()=>{setLoaded(false);void refresh();const sync=()=>void refresh();const timer=setInterval(()=>{if(!document.hidden)sync()},60000);window.addEventListener("focus",sync);window.addEventListener("wacrm-agenda-changed",sync);window.addEventListener("wacrm:call-attempt-registered",sync);return()=>{seq.current++;clearInterval(timer);window.removeEventListener("focus",sync);window.removeEventListener("wacrm-agenda-changed",sync);window.removeEventListener("wacrm:call-attempt-registered",sync)}},[refresh]);
  const visible=rows.filter(r=>(box||seller==="all"||seller===(r.seller||"none"))&&matchesMonth(month,values[clientKey(r)])&&[r.name,r.phone,displayLocalPhone(r.phone)].join(" ").toLowerCase().includes(q.trim().toLowerCase())).sort((a,b)=>compareDate(order,order.startsWith("first")?a.first:a.at,order.startsWith("first")?b.first:b.at));
  const groups=box?[...stages,{id:"none",name:"Sin estado"}]:stages;
  const columns=month==="all"?[...Array.from(new Set([...months().slice(0,3),...visible.map(r=>values[clientKey(r)]).filter(Boolean)])).sort(),"none"]:[month];

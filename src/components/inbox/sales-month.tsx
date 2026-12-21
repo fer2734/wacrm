@@ -46,7 +46,12 @@ export function MonthEdit({k,m,disabled=false}:{k:string;m?:string;disabled?:boo
  const {data,error}=await createClient().rpc("valle_sales_event",{p_account:accountId,p_key:k,p_action:action,p_month:value||null});
  if(error)throw error;
  if(action==="history")setHistory(data);
- else if(action==="attempt")toast.success("Intento de hoy registrado");
+ else if(action==="attempt"){
+  window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
+  window.dispatchEvent(new Event("wacrm:call-attempt-registered"));
+  if(k.startsWith("p:"))window.dispatchEvent(new CustomEvent("wacrm:cache-change",{detail:{table:"private_wa_chats",linkedNumber:k.split(":")[1]}}));
+  toast.success("Intento de hoy registrado");
+ }
  else{window.dispatchEvent(new CustomEvent("valle-month",{detail:{key:k,m:value||""}}));toast.success("Mes de ingreso guardado");}
  }catch{toast.error("No se pudo completar la acción")}finally{setBusy(false)}
  }
