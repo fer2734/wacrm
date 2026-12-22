@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import type { ContactNote } from "@/types";
 import {useContactNotes} from "@/hooks/use-contact-notes";
+import {useNoteDraft} from "@/hooks/use-note-draft";
 import { NoteContent } from "./note-content";
 
 export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNotesChange }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode; onNotesChange?: (notes:ContactNote[])=>void }) {
@@ -15,7 +16,8 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   useEffect(()=>{onNotesChange?.(notes);},[notes,onNotesChange]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState("");
+  const noteDraft = useNoteDraft(accountId, user?.id, contactId, editingId);
+  const draft = noteDraft.value ?? (editingId ? notes.find(note => note.id === editingId)?.note_text ?? "" : "");
   const [saving, setSaving] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
@@ -25,7 +27,6 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   useEffect(() => {
     if (editSignal > previousEditSignal.current) {
       setEditingId(null);
-      setDraft("");
       setAdding(true);
       setMobileExpanded(false);
     }
@@ -37,14 +38,12 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   }, [adding, editingId]);
 
   function newNote() {
-    setDraft("");
     setEditingId(null);
     setAdding(true);
     setMobileExpanded(false);
   }
 
   function editNote(note: ContactNote) {
-    setDraft(note.note_text);
     setAdding(false);
     setEditingId(note.id);
     setMobileExpanded(false);
@@ -53,11 +52,12 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   function cancel() {
     setEditingId(null);
     setAdding(false);
-    setDraft("");
   }
 
   async function save() {
     if (!user || !accountId || !draft.trim() || saving) return;
+    const release = noteDraft.beginSave();
+    if (!release) return;
     setSaving(true);
     try {
       if (editingId) {
@@ -78,12 +78,14 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
           return;
         }
       }
+      noteDraft.clearIfUnchanged(noteDraft.value);
       cancel();
       window.dispatchEvent(new Event("wacrm:contact-notes-changed"));
       toast.success("Nota guardada");
     } catch {
       toast.error("No se pudo guardar la nota");
     } finally {
+      release();
       setSaving(false);
     }
   }
@@ -125,7 +127,7 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
           {(showAll ? notes : notes.slice(0, 1)).map(note => (
             <div key={note.id} className="flex items-start justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
               <div className="min-w-0 flex-1">
-                <NoteContent value={note.note_text} />
+                <NoteContent value={note.note_text} textSize="text-sm" />
                 <p className="mt-0.5 text-[10px] text-muted-foreground">
                   {note.created_at ? new Date(note.created_at).toLocaleString("es-AR") : ""}
                 </p>
@@ -144,15 +146,16 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
             {editingId ? "Editar nota" : "Nueva nota"}
           </label>
           <textarea id="chat-note-editor" ref={input} value={draft}
-            onChange={event => setDraft(event.target.value)}
-            placeholder="Escribí la novedad del cliente..." rows={2} maxLength={10000}
+            onChange={event => noteDraft.setValue(event.target.value)} disabled={!noteDraft.ready || saving}
+            placeholder="Escribí la novedad del cliente..." rows={3} maxLength={10000}
             className="min-h-16 w-full resize-y rounded-md border border-input bg-background p-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+          {noteDraft.value !== null && <p role="status" className="mr-auto text-[11px] text-muted-foreground">{noteDraft.persistent ? "Borrador autoguardado" : "Borrador no persistente. Guardalo antes de salir."}</p>}
             <button type="button" onClick={cancel} disabled={saving}
               className="inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2 text-xs hover:bg-muted">
-              <X className="size-3.5" /> Cancelar
+              <X className="size-3.5" /> Cerrar
             </button>
-            <button type="button" onClick={() => void save()} disabled={saving || !draft.trim()}
+            <button type="button" onClick={() => void save()} disabled={!noteDraft.ready || saving || !draft.trim()}
               className="inline-flex min-h-8 items-center gap-1 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-50">
               <Save className="size-3.5" /> {saving ? "Guardando..." : "Guardar"}
             </button>

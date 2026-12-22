@@ -1,43 +1,126 @@
 "use client";
-import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
-import {NoteContent} from "./note-content";
-import {BotIntakeSummary} from "./bot-intake-summary";
-import {useCallback,useState} from 'react';import {toast} from 'sonner';import {Phone,ExternalLink,Save,Copy} from 'lucide-react';
-import {useContactNotes} from '@/hooks/use-contact-notes';import {useSharedResource} from '@/hooks/use-shared-resource';import type {Contact} from '@/types';import {createClient} from '@/lib/supabase/client';import {useAuth} from '@/hooks/use-auth';import {useContactAliases} from '@/hooks/use-contact-aliases';import {Button} from '@/components/ui/button';import {Input} from '@/components/ui/input';import {Textarea} from '@/components/ui/textarea';import {TaskEditor,taskTitle,type AgendaTask} from '@/components/agenda/task-editor';
-export function ContactSidebar({contact,conversationId}:{contact:Contact|null;conversationId?:string}){return contact?<ContactDetails key={contact.id+":"+(conversationId??"")} contact={contact} conversationId={conversationId}/>:null}
-function ContactDetails({contact,conversationId}:{contact:Contact;conversationId?:string}){const {user,accountId}=useAuth();const {aliases,save}=useContactAliases();const [name,setName]=useState<string|null>(null);const {notes}=useContactNotes(contact.id);const [note,setNote]=useState('');const [saving,setSaving]=useState(false);const [open,setOpen]=useState(false);const [editing,setEditing]=useState<AgendaTask|null>(null);const [tasksOpen,setTasksOpen]=useState(false);
- const userId=user?.id;
- const loadTasks=useCallback(async(signal:AbortSignal)=>{const {data,error}=await createClient().from('advisor_tasks').select('*').eq('account_id',accountId!).eq('contact_id',contact.id).eq('user_id',userId!).order('completed').order('starts_at').abortSignal(signal);if(error)throw error;return (data??[]) as AgendaTask[]},[accountId,contact.id,userId]);
- const tasks=useSharedResource({key:tasksOpen&&accountId&&userId?JSON.stringify(['tasks',accountId,userId,contact.id]):'',load:loadTasks,events:['wacrm-agenda-changed'],tables:['agenda_row','advisor_tasks'],interval:120000}).data??[];
- async function add(){if(!user||!accountId||!note.trim()||saving)return;setSaving(true);const {error}=await createClient().from('contact_notes').insert({user_id:user.id,account_id:accountId,contact_id:contact.id,note_text:note.trim()});setSaving(false);if(error)toast.error('No se pudo guardar la nota');else{setNote('');window.dispatchEvent(new Event('wacrm:contact-notes-changed'));toast.success('Nota guardada')}}
- const phone=(contact.phone??'').replace(/\D/g,'');
- const localPhone=displayLocalPhone(contact.phone);
- return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-2 text-xs">
- <h3 className="mb-1.5 shrink-0 font-semibold">Seguimiento del cliente</h3>
- {conversationId&&<div className="mb-1.5 min-w-0 shrink-0 rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id}/></div>}
- <section className="min-w-0 shrink-0 rounded-lg border border-border p-1.5" aria-label="Notas del cliente">
-  <h4 className="mb-1 text-xs font-semibold">Notas ({notes.length})</h4>
-  <div className="flex min-w-0 items-end gap-1">
-   <Textarea aria-label="Nueva nota" value={note} onChange={e=>setNote(e.target.value)} rows={2} className="min-h-10 min-w-0 flex-1 resize-y px-1.5 py-1 text-[11px] leading-tight" placeholder="Agregar nota…"/>
-   <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1 px-2 text-[11px]" disabled={saving||!note.trim()} onClick={()=>void add()}><Save className="size-3" aria-hidden="true"/>{saving?"Guardando…":"Guardar"}</Button>
-  </div>
-  {notes.length===0?<p className="mt-1 text-[10px] text-muted-foreground">Sin notas anteriores.</p>:<div className="mt-1 max-h-28 space-y-0.5 overflow-y-auto border-t border-border/70 pr-1" aria-label="Notas guardadas">{notes.map(n=><article key={n.id} className="min-w-0 break-words border-b border-border/60 py-1 text-[11px] leading-tight last:border-0 [overflow-wrap:anywhere]"><time className="mb-0.5 block text-[10px] tabular-nums text-muted-foreground">{historyDate.format(new Date(n.created_at))} · {historyTime.format(new Date(n.created_at))}</time><NoteContent value={n.note_text}/></article>)}</div>}
- </section>
 
- <details onToggle={event=>setTasksOpen(event.currentTarget.open)} className="mt-1.5 shrink-0 rounded-lg border border-border p-1.5">
- <summary className="cursor-pointer text-xs font-semibold">Datos del contacto y agenda</summary>
- <div className="mt-2">
-  <label className="grid gap-1 text-xs">Nombre para mí<div className="flex min-w-0 gap-1"><Input value={name??aliases[contact.id]??''} placeholder={contact.name??'Nombre personalizado'} onChange={e=>setName(e.target.value)} className="min-h-9 text-xs" maxLength={180}/><Button variant="outline" size="icon-sm" aria-label="Guardar nombre para mí" onClick={()=>void save(contact.id,name??aliases[contact.id]??'').then(ok=>ok?toast.success('Nombre personal guardado'):toast.error('No se pudo guardar'))}><Save className="size-3"/></Button></div></label>
- {contact.phone&&<div className="my-2 flex items-center gap-1 break-all"><Phone className="size-3 shrink-0"/><span className="min-w-0 break-all crm-phone-display">{localPhone}</span><Button variant="outline" size="icon-sm" aria-label="Copiar teléfono" title="Copiar teléfono" onClick={()=>void navigator.clipboard.writeText(localPhone).then(()=>toast.success('Teléfono copiado')).catch(()=>toast.error('No se pudo copiar el teléfono'))}><Copy className="size-3"/></Button></div>}
- {phone&&<a className="mb-3 flex min-h-9 items-center justify-center gap-1 rounded-lg border border-border px-2 text-center text-xs font-medium hover:bg-muted" target="_blank" rel="noreferrer" href={`https://wa.me/${phone}`}><ExternalLink className="size-3"/>Abrir en mi WhatsApp</a>}
- <Button size="sm" className="mb-2 text-xs" onClick={()=>{setEditing(null);setOpen(true)}}>Agendar llamada o entrevista</Button>
- {tasks.length>0&&<div className="mb-3 space-y-2"><h4 className="font-semibold">Actividades de este contacto</h4>{tasks.map((task,index)=><div key={task.id} className="rounded border border-border p-2">{task.completed&&(index===0||!tasks[index-1].completed)&&<h5 className="mb-2 font-semibold">Completadas</h5>}<label className="flex items-start gap-2"><input type="checkbox" className="mt-1 shrink-0" checked={task.completed} onChange={()=>void createClient().from('advisor_tasks').update({completed:!task.completed}).eq('id',task.id).then(({error})=>{if(error)toast.error('No se pudo actualizar');else window.dispatchEvent(new Event('wacrm-agenda-changed'))})}/><span className={`min-w-0 break-words ${task.completed?'line-through':''}`}>{taskTitle(task)}<span className="block text-[.7rem] text-muted-foreground">{new Date(task.starts_at).toLocaleString('es-AR')}</span></span></label><button className="mt-1 text-primary underline" onClick={()=>{setEditing(task);setOpen(true)}}>Editar</button></div>)}</div>}
+import { NoteContent } from "./note-content";
+import { BotIntakeSummary } from "./bot-intake-summary";
+import { useCallback, useState } from "react";
+import { toast } from "sonner";
+import { CalendarDays, Phone, Plus, Save, StickyNote } from "lucide-react";
+import { useContactNotes } from "@/hooks/use-contact-notes";
+import { useNoteDraft } from "@/hooks/use-note-draft";
+import { useSharedResource } from "@/hooks/use-shared-resource";
+import type { Contact } from "@/types";
+import { createClient } from "@/lib/supabase/client";
+import { useAuth } from "@/hooks/use-auth";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { TaskEditor, taskTitle, type AgendaTask } from "@/components/agenda/task-editor";
+import { agendaPhone } from "@/lib/agenda/use-list-agenda";
+type ClientTask = AgendaTask & { user_id: string };
 
- </div>
- </details>
- <StageHistory contactId={contact.id}/>
- <CallHistory contactId={contact.id}/>
- <TaskEditor open={open} onOpenChange={setOpen} task={editing} contact={contact}/></aside>;
+export function ContactSidebar({ contact, conversationId }: { contact: Contact | null; conversationId?: string }) {
+  return contact ? <ContactDetails key={contact.id + ":" + (conversationId ?? "")} contact={contact} conversationId={conversationId} /> : null;
+}
+
+function ContactDetails({ contact, conversationId }: { contact: Contact; conversationId?: string }) {
+  const { user, accountId, canManageMembers } = useAuth();
+  const { notes, loading: notesLoading } = useContactNotes(contact.id);
+  const draft = useNoteDraft(accountId, user?.id, contact.id);
+  const note = draft.value ?? "";
+  const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<AgendaTask | null>(null);
+  const [updatingTask, setUpdatingTask] = useState<string | null>(null);
+  const userId = user?.id;
+  const phone = agendaPhone(contact.phone);
+  const loadTasks = useCallback(async (signal: AbortSignal) => {
+    let query = createClient().from("advisor_tasks").select("*").eq("account_id", accountId!);
+    if (!canManageMembers) query = query.eq("user_id", userId!);
+    // Also find manually scheduled tasks with an unlinked, normalized phone.
+    if (phone) {
+      const variants = phone.length === 10 ? [phone, "54" + phone, "549" + phone, "+54" + phone, "+549" + phone] : [phone, "+" + phone];
+      query = query.or(`contact_id.eq.${contact.id},and(contact_id.is.null,client_phone.in.(${variants.join(",")}))`);
+    } else query = query.eq("contact_id", contact.id);
+    const { data, error } = await query.order("completed").order("starts_at").abortSignal(signal);
+    if (error) throw error;
+    return (data ?? []) as ClientTask[];
+  }, [accountId, contact.id, phone, userId, canManageMembers]);
+  const agenda = useSharedResource({ key: accountId && userId ? JSON.stringify(["client-agenda", accountId, userId, canManageMembers, contact.id, phone]) : "", load: loadTasks, events: ["wacrm-agenda-changed"], tables: ["agenda_row", "advisor_tasks"], interval: 120000 });
+  const pending = (agenda.data ?? []).filter(task => !task.completed);
+  const completed = (agenda.data ?? []).filter(task => task.completed);
+
+  async function add() {
+    if (!user || !accountId || !note.trim() || saving) return;
+    const release = draft.beginSave();
+    if (!release) return;
+    setSaving(true);
+    try {
+      const { error } = await createClient().from("contact_notes").insert({ user_id: user.id, account_id: accountId, contact_id: contact.id, note_text: note.trim() });
+      if (error) throw error;
+      draft.clearIfUnchanged(draft.value);
+      window.dispatchEvent(new Event("wacrm:contact-notes-changed"));
+      toast.success("Nota guardada");
+    } catch { toast.error("No se pudo guardar la nota. Conservamos el borrador."); }
+    finally { release(); setSaving(false); }
+  }
+
+  async function toggleTask(task: ClientTask) {
+    if (!userId || !accountId || updatingTask || task.user_id !== userId) return;
+    setUpdatingTask(task.id);
+    try {
+      const { error } = await createClient().from("advisor_tasks").update({ completed: !task.completed }).eq("id", task.id).eq("account_id", accountId).eq("user_id", userId);
+      if (error) throw error;
+      window.dispatchEvent(new Event("wacrm-agenda-changed"));
+    } catch { toast.error("No se pudo actualizar la actividad"); }
+    finally { setUpdatingTask(null); }
+  }
+
+  function taskCard(task: ClientTask) {
+    const editable = task.user_id === userId;
+    const overdue = !task.completed && Date.parse(task.starts_at) < Date.now();
+    return <article key={task.id} className="min-w-0 rounded-md border border-border bg-background p-2">
+      <div className="flex items-start gap-2">
+        <input type="checkbox" aria-label={task.completed ? "Marcar pendiente" : "Marcar completada"} className="mt-0.5 size-4 shrink-0 accent-primary" checked={task.completed} disabled={!editable || !!updatingTask} onChange={() => void toggleTask(task)} />
+        <div className="min-w-0 flex-1">
+          <p className={`break-words text-xs font-medium [overflow-wrap:anywhere] ${task.completed ? "line-through text-muted-foreground" : ""}`}>{taskTitle(task)}</p>
+          <time dateTime={task.starts_at} className="mt-0.5 block text-[11px] tabular-nums text-muted-foreground">{historyDate.format(new Date(task.starts_at))} · {historyTime.format(new Date(task.starts_at))}</time>
+          {overdue && <span className="mt-1 inline-block rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 dark:text-red-300">Vencida</span>}
+        </div>
+        {editable ? <button type="button" className="shrink-0 text-[11px] font-medium text-primary hover:underline" onClick={() => { setEditing(task); setOpen(true); }}>Editar</button> : <span className="shrink-0 text-[10px] text-muted-foreground">Otro asesor</span>}
+      </div>
+    </article>;
+  }
+
+  return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-2 text-xs">
+    <h3 className="mb-2 shrink-0 font-semibold">Seguimiento del cliente</h3>
+    {conversationId && <div className="mb-2 min-w-0 shrink-0 rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id} /></div>}
+    <section className="min-w-0 shrink-0 rounded-lg border border-primary/30 bg-primary/[0.04] p-2" aria-label="Notas del cliente">
+      <h4 className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><StickyNote className="size-4 shrink-0 text-primary" aria-hidden="true" /> Notas ({notes.length})</h4>
+      <Textarea aria-label="Nueva nota" value={note} onChange={e => draft.setValue(e.target.value)} rows={4} maxLength={10000} disabled={!draft.ready || saving} className="field-sizing-fixed min-h-[108px] resize-y bg-background px-2.5 py-2 text-sm leading-relaxed" placeholder="Escribí una nota de seguimiento…" />
+      <div className="mt-1.5 flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+        <span className="min-w-0 flex-1 text-[11px] text-muted-foreground" role="status">{note ? (draft.persistent ? "Borrador autoguardado" : "Borrador no persistente. Guardalo antes de salir.") : "Autoguardado de borrador"}</span>
+        <Button size="sm" className="h-8 shrink-0 gap-1 px-2.5 text-xs" disabled={!draft.ready || saving || !note.trim()} onClick={() => void add()}><Save className="size-3.5" aria-hidden="true" />{saving ? "Guardando…" : "Guardar"}</Button>
+      </div>
+      {notes.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">{notesLoading ? "Cargando notas…" : "Sin notas anteriores."}</p> :
+        <div className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-0.5" aria-label="Notas guardadas">
+          {notes.map(n => <article key={n.id} className="min-w-0 break-words rounded-md border border-border border-l-[3px] border-l-primary/70 bg-background px-2.5 py-2 [overflow-wrap:anywhere]">
+            <time dateTime={n.created_at} className="mb-1 block text-[11px] tabular-nums text-muted-foreground">{historyDate.format(new Date(n.created_at))} · {historyTime.format(new Date(n.created_at))}</time>
+            <NoteContent value={n.note_text} textSize="text-sm" />
+          </article>)}
+        </div>}
+    </section>
+    <section className="mt-2 min-w-0 shrink-0 rounded-lg border border-border p-2" aria-label="Agenda del cliente">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+        <h4 className="flex items-center gap-1.5 text-sm font-semibold"><CalendarDays className="size-4 shrink-0 text-primary" aria-hidden="true" /> Agenda del cliente</h4>
+        {agenda.data && <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${pending.length ? "bg-amber-500/15 text-amber-800 dark:text-amber-300" : "bg-muted text-muted-foreground"}`}>{pending.length} pendiente{pending.length === 1 ? "" : "s"}</span>}
+      </div>
+      {!agenda.data ? <p className="mb-2 text-xs text-muted-foreground">{agenda.loading ? "Cargando agenda…" : "No se pudo cargar la agenda."}</p> : pending.length ? <div className="mb-2 space-y-1.5">{pending.map(taskCard)}</div> : <p className="mb-2 text-xs text-muted-foreground">Sin actividades pendientes.</p>}
+      <Button variant="outline" size="sm" className="w-full gap-1 text-xs" onClick={() => { setEditing(null); setOpen(true); }}><Plus className="size-3.5" aria-hidden="true" /> Agendar llamada o entrevista</Button>
+      {completed.length > 0 && <details className="mt-2 border-t border-border pt-2"><summary className="cursor-pointer text-xs font-medium text-muted-foreground">Completadas ({completed.length})</summary><div className="mt-1.5 space-y-1.5">{completed.map(taskCard)}</div></details>}
+    </section>
+    <StageHistory contactId={contact.id} />
+    <CallHistory contactId={contact.id} />
+    <TaskEditor open={open} onOpenChange={setOpen} task={editing} contact={contact} />
+  </aside>;
 }
 
 type StageHistoryRow={id:string;previous_stage:string|null;new_stage:string;changed_at:string;event_type:string;actor_name:string|null};

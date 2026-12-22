@@ -39,6 +39,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useCan } from "@/hooks/use-can";
+import { useAuth } from "@/hooks/use-auth";
+import { useNoteDraft } from "@/hooks/use-note-draft";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -111,6 +113,7 @@ interface MediaDraft {
 
 interface MessageComposerProps {
   conversationId: string;
+  contactId?: string;
   sessionExpired: boolean;
   onSend: (text: string, replyToId?: string) => void;
   onAddNote?: (text: string) => Promise<boolean>;
@@ -135,6 +138,7 @@ const OPUS_ENCODER_PATH = "/opus/encoderWorker.min.js";
 
 export function MessageComposer({
   conversationId,
+  contactId,
   sessionExpired,
   onSend,
   onAddNote,
@@ -150,14 +154,16 @@ export function MessageComposer({
 
   const [text, setText] = useState("");
   const [noteMode,setNoteMode]=useState(false);
-  const [noteText,setNoteText]=useState("");
+  const { accountId, user } = useAuth();
+  const noteDraft=useNoteDraft(accountId,user?.id,contactId);
+  const noteText=noteDraft.value??"";
   const noteTextareaRef=useRef<HTMLTextAreaElement>(null);
   const [noteSaving,setNoteSaving]=useState(false);
   const [noteAudio,setNoteAudio]=useState<File|null>(null);
   const [noteAudioUrl,setNoteAudioUrl]=useState("");
   const [noteAudioSaving,setNoteAudioSaving]=useState(false);
   useEffect(()=>{if(!noteAudio){setNoteAudioUrl("");return;}const url=URL.createObjectURL(noteAudio);setNoteAudioUrl(url);return()=>URL.revokeObjectURL(url);},[noteAudio]);
-  const saveNote=async()=>{if(!onAddNote||!noteText.trim()||noteSaving)return;setNoteSaving(true);try{if(await onAddNote(noteText.trim()))setNoteText("");}finally{setNoteSaving(false);}};
+  const saveNote=async()=>{if(!onAddNote||!noteText.trim()||noteSaving)return;const release=noteDraft.beginSave();if(!release)return;setNoteSaving(true);try{if(await onAddNote(noteText.trim()))noteDraft.clearIfUnchanged(noteDraft.value);}finally{release();setNoteSaving(false);}};
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -582,7 +588,7 @@ export function MessageComposer({
   return (
     <div className="crm-composer shrink-0 border-t border-border bg-card px-2 py-1">
       {onAddNote && <div className="mb-1 flex gap-1 text-xs"><button type="button" disabled={recording||busy||noteAudioSaving} onClick={()=>setNoteMode(false)} className={cn("rounded-md px-2 py-0.5",!noteMode?"bg-primary text-primary-foreground":"bg-muted")}>Escribir mensaje</button><button type="button" disabled={recording||busy||!!draft} onClick={()=>setNoteMode(true)} className={cn("rounded-md px-2 py-0.5",noteMode?"bg-amber-200 text-amber-950":"bg-muted")}>Agregar nota</button></div>}
-      {noteMode ? <div className="space-y-1">{recording?<div className="flex items-center gap-2"><span className="shrink-0 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><progress max={MAX_RECORDING_SECONDS} value={recordSeconds} className="min-w-0 flex-1 accent-red-500"/><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:null}<div className="flex items-end gap-2"><textarea ref={noteTextareaRef} aria-label="Nota interna" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={10000} rows={1} placeholder="Escribí una nota" className="min-w-0 flex-1 resize-none min-h-[36px] rounded-xl border border-amber-400 bg-amber-50 px-2 py-1.5 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><div className="flex shrink-0 items-center gap-1.5"><Button type="button" variant="outline" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||recording||!!noteAudio||noteAudioSaving} onClick={()=>void startRecording()} aria-label="Grabar audio de nota" title="Grabar audio de nota"><Mic className="size-5"/></Button><Button type="button" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||noteSaving||!noteText.trim()} onClick={()=>void saveNote()} aria-label="Guardar nota" title="Guardar nota"><Send className="size-5"/></Button></div></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.</p></div> : <>
+      {noteMode ? <div className="space-y-1">{recording?<div className="flex items-center gap-2"><span className="shrink-0 text-xs">Grabando nota · {formatDuration(recordSeconds)}</span><progress max={MAX_RECORDING_SECONDS} value={recordSeconds} className="min-w-0 flex-1 accent-red-500"/><Button onClick={cancelRecording} variant="outline">Cancelar</Button><Button onClick={stopRecording}>Detener</Button></div>:noteAudio?<div className="space-y-1"><audio controls src={noteAudioUrl} className="w-full"/><div className="flex justify-end gap-2"><Button variant="outline" disabled={noteAudioSaving} onClick={()=>setNoteAudio(null)}>Descartar</Button><Button disabled={noteAudioSaving} onClick={async()=>{if(!onAddAudioNote||!noteAudio)return;setNoteAudioSaving(true);try{if(await onAddAudioNote(noteAudio))setNoteAudio(null);}finally{setNoteAudioSaving(false);}}}>Guardar audio</Button></div></div>:null}<div className="flex items-end gap-2"><textarea ref={noteTextareaRef} aria-label="Nota interna" value={noteText} onChange={e=>noteDraft.setValue(e.target.value)} disabled={!noteDraft.ready||noteSaving||readOnly} maxLength={10000} rows={1} placeholder="Escribí una nota" className="min-w-0 flex-1 resize-none min-h-[36px] rounded-xl border border-amber-400 bg-amber-50 px-2 py-1.5 text-sm text-amber-950" onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&enterSends){e.preventDefault();void saveNote();}}}/><div className="flex shrink-0 items-center gap-1.5"><Button type="button" variant="outline" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={readOnly||recording||!!noteAudio||noteAudioSaving} onClick={()=>void startRecording()} aria-label="Grabar audio de nota" title="Grabar audio de nota"><Mic className="size-5"/></Button><Button type="button" className="crm-send-action h-9 w-9 rounded-full p-0 sm:h-10 sm:w-10" disabled={!noteDraft.ready||readOnly||noteSaving||!noteText.trim()} onClick={()=>void saveNote()} aria-label="Guardar nota" title="Guardar nota"><Send className="size-5"/></Button></div></div><p className="text-[10px] text-muted-foreground">Nota interna · No se envía al cliente.{noteText ? (noteDraft.persistent ? " · Borrador autoguardado" : " · Borrador no persistente: guardalo antes de salir.") : ""}</p></div> : <>
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
