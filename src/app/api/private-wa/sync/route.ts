@@ -114,7 +114,7 @@ export async function POST(req:Request){
   if(!updated)return reply({saved:false});
   if((state.status==="completed"||state.status==="timeout"||state.status==="error")&&row.bot_state?.status==="active"){
    const title=state.status==="completed"?"Cliente precalificado en tu WhatsApp privado":"Cliente privado pendiente de atención";
-   const body=[str(state.vars?.nombre,100)||row.phone||"Nuevo cliente",str(state.vars?.tipo_vehiculo,100),str(state.vars?.marca,100),str(state.vars?.modelo,100),state.vars?.cuota?"Cuota: "+str(state.vars.cuota,100):""].filter(Boolean).join(" · ");
+   const body=[str(state.vars?.nombre,100)||row.phone||"Nuevo cliente",str(state.vars?.vehiculo,150)||[str(state.vars?.tipo_vehiculo,100),str(state.vars?.marca,100),str(state.vars?.modelo,100)].filter(Boolean).join(' '),state.vars?.cuota?"Cuota: "+str(state.vars.cuota,100):""].filter(Boolean).join(" · ");
    const {error:notice}=await db.from("notifications").insert({account_id:v.accountId,user_id:v.userId,type:"private_lead",title,body});
    if(notice)console.error("[private-wa-bot] Notification failed",notice.code);
   }

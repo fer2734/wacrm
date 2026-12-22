@@ -81,15 +81,14 @@ vi.mock("./admin-client", () => {
   };
 });
 
-const engineSendText = vi.fn(async () => ({ whatsapp_message_id: "wamid.1" }));
+const engineSendText = vi.fn(async (_input: unknown) => ({ whatsapp_message_id: "wamid.1" }));
+const engineSendButtons = vi.fn(async (_input: unknown) => ({ whatsapp_message_id: "wamid.3" }));
 
 vi.mock("./meta-send", () => ({
   engineSendText: (...a: unknown[]) =>
     (engineSendText as unknown as (...x: unknown[]) => unknown)(...a),
   engineSendMedia: vi.fn(async () => ({ whatsapp_message_id: "wamid.2" })),
-  engineSendInteractiveButtons: vi.fn(async () => ({
-    whatsapp_message_id: "wamid.3",
-  })),
+  engineSendInteractiveButtons: (...a: unknown[]) => (engineSendButtons as unknown as (...x: unknown[]) => unknown)(...a),
   engineSendInteractiveList: vi.fn(async () => ({
     whatsapp_message_id: "wamid.4",
   })),
@@ -158,6 +157,7 @@ beforeEach(() => {
   h.state.insertedRun = null;
   h.state.rpcCalls = [];
   engineSendText.mockClear();
+  engineSendButtons.mockClear();
 });
 
 describe("entryTriggerTexts", () => {
@@ -315,5 +315,37 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
     expect(result.consumed).toBe(true);
     expect(result.flow_run_id).toBe("run-1");
     expect(startedRuns()).toHaveLength(1);
+  });
+});
+
+
+describe("Valle unified vehicle opening", () => {
+  function first(text: string) {
+    h.state.flows = [{ ...KEYWORD_FLOW, trigger_type: "first_inbound_message", trigger_config: { sales_intake: true } }];
+    h.state.nodes = [
+      { id:"start", node_key:"start", node_type:"start", config:{ next_node_key:"vehicle_interest" } },
+      { id:"i", node_key:"vehicle_interest", node_type:"collect_input", config:{ prompt_text:"¡Hola! ¿Qué estás buscando: auto, moto o camioneta?",var_key:"vehiculo",next_node_key:"capital" } },
+      { id:"c", node_key:"capital", node_type:"send_buttons", config:{text:"¿Contás con dinero?",buttons:[{title:"NO",reply_id:"no",next_node_key:"cuota"}],save_var_key:"tiene_capital"} }
+    ];
+    return dispatchInboundToFlows({ accountId:"acct-1",userId:"u-1",contactId:"ct-1",conversationId:"cv-1",isFirstInboundMessage:true,message:{kind:"text",text,meta_message_id:"m1"} });
+  }
+
+  it("acknowledges a price question when the model is unknown", async () => {
+    await first("¿Cuál es el precio del vehículo?");
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({text:expect.stringContaining("orientarte con el precio")}));
+    expect(engineSendButtons).not.toHaveBeenCalled();
+  });
+
+  it("preserves a clear first model and starts the delivery question", async () => {
+    await first("¿Cuánto sale una Toyota Hilux 2017?");
+    expect(startedRuns()[0].row.vars).toMatchObject({vehiculo:expect.stringContaining("Toyota Hilux 2017")});
+    expect(engineSendButtons).toHaveBeenCalledWith(expect.objectContaining({bodyText:expect.stringContaining("¿Contás con dinero?")}));
+    expect(engineSendText).not.toHaveBeenCalled();
+  });
+
+  it("clarifies a generic first interest without asking the vehicle type again", async () => {
+    await first("Hola me interesa comprar un auto");
+    expect(engineSendText).toHaveBeenCalledWith(expect.objectContaining({text:expect.stringContaining("algún modelo en mente")}));
+    expect(startedRuns()[0].row.vars).toMatchObject({vehiculo:"Hola me interesa comprar un auto"});
   });
 });

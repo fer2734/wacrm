@@ -1,4 +1,5 @@
 // Private transport adapter: consumes the active commercial graph, never runs its handoff.
+import {initialVehicleVars,alreadySpecified,vehiclePrompt,capitalPrompt,takeVehicleReply,clearOpening} from './vehicle-intake.mjs';
 export const normalize = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[¡!¿?.,;:]+/g,' ').replace(/\s+/g,' ').trim();
 // Short greetings and generic enquiries are valid only after the runner's first-contact checks.
 export function isCommercialOpening(raw){
@@ -21,7 +22,8 @@ const render=(text,vars)=>String(text||'').replace(/\{\{\s*vars\.([\w]+)\s*\}\}/
 const getNode=(s,key)=>s.flow.nodes.find(n=>n.node_key===key);
 export function promptFor(s) {
  const n=getNode(s,s.node); if(!n)return '';
- const text=render(n.config.prompt_text||n.config.text,s.vars);
+ const base=render(n.config.prompt_text||n.config.text,s.vars);
+ const text=n.node_key==='vehicle_interest'?vehiclePrompt(base,s.vars):n.node_key==='capital'?capitalPrompt(base,s.vars):base;
  const menu=options(n);
  return menu.length?text+'\n\n'+menu.map((o,i)=>(i+1)+'. '+render(o.title,s.vars)).join('\n')+'\nRespondé con el número o la opción.':text;
 }
@@ -44,7 +46,9 @@ export function enter(s,key) {
 }
 export function newRun(flow,initial,id,now=Date.now()) {
  if(!supportedFlow(flow))return null;
- return enter({status:'active',flow,vars:{initial_message:String(initial).slice(0,1000)},node:null,lastInboundId:id,lastPromptAt:now,reminded:false,botMessageIds:[]},flow.entry_node_id);
+ const unified=flow.nodes.find(n=>n.node_key===flow.entry_node_id)?.config.next_node_key==='vehicle_interest'&&flow.nodes.some(n=>n.node_key==='capital');
+ const vars={initial_message:String(initial).slice(0,1000),...(unified?initialVehicleVars(String(initial)):{})};
+ return enter({status:'active',flow,vars,node:null,lastInboundId:id,lastPromptAt:now,reminded:false,botMessageIds:[]},unified&&alreadySpecified(vars)?'capital':flow.entry_node_id);
 }
 export function replyToRun(state,raw,id,now=Date.now()){
  if(state.status!=='active'||id===state.lastInboundId)return null;
@@ -56,12 +60,18 @@ export function replyToRun(state,raw,id,now=Date.now()){
   const picked=menu[idx]||menu.find(o=>normalize(o.title)===norm||normalize(o.reply_id)===norm);
   if(!picked)return {state:s,text:''};
   if(n.config.save_var_key)s.vars[n.config.save_var_key]=picked.title;
+  if(n.node_key==='capital')s.vars=clearOpening(s.vars);
   s=enter(s,picked.next_node_key);
  }else{
   const val=v;
   if(!val)return {state:s,text:''};
-  if(n.config.var_key)s.vars[n.config.var_key]=val;
-  s=enter(s,n.config.next_node_key);
+  if(n.node_key==='vehicle_interest'&&n.config.var_key==='vehiculo'){
+   const result=takeVehicleReply(s.vars,val);s.vars=result.vars;
+   s=enter(s,result.refine?n.node_key:n.config.next_node_key);
+  }else{
+   if(n.config.var_key)s.vars[n.config.var_key]=val;
+   s=enter(s,n.config.next_node_key);
+  }
  }
  s={...s,lastPromptAt:now,reminded:false};
  return {state:s,text:s.status==='completed'?'¡Gracias'+(s.vars.nombre?', '+s.vars.nombre:'')+'! Ya registramos tu consulta. Tu asesor de Valle Automotores continuará la atención por este mismo WhatsApp.':s.status==='active'?promptFor(s):''};

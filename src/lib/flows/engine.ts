@@ -33,6 +33,7 @@
  */
 
 import { supabaseAdmin } from "./admin-client";
+import { initialVehicleVars, alreadySpecified, vehiclePrompt, capitalPrompt, takeVehicleReply } from "../../../services/private-wa/vehicle-intake.mjs";
 import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
@@ -421,7 +422,7 @@ async function sendButtonsAndSuspend(
     conversationId: run.conversation_id!,
           stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
     contactId: run.contact_id!,
-    bodyText: interpolateVars(cfg.text, run.vars),
+    bodyText: interpolateVars(node.node_key === "capital" ? capitalPrompt(cfg.text, run.vars) : cfg.text, run.vars),
     headerText: interpolateOptionalVars(cfg.header_text, run.vars),
     footerText: interpolateOptionalVars(cfg.footer_text, run.vars),
     buttons: cfg.buttons.map((b) => ({
@@ -508,7 +509,7 @@ async function executeHandoff(
     // Early handoffs bypass that node and need their own customer-facing notice.
     if (node.node_key !== "handoff" && run.contact_id) {
       try {
-        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,idleResumeRunId:run.end_reason==="idle_resumed"?run.id:undefined,text:"¡Gracias por comunicarte con Valle Automotores! Un asesor continuará la atención para ayudarte con tu consulta. Puede escribirte desde otro número."});
+        await engineSendText({accountId:run.account_id,userId:run.user_id,conversationId:run.conversation_id,contactId:run.contact_id,stopWhenAssigned:true,idleResumeRunId:run.end_reason==="idle_resumed"?run.id:undefined,text:"¡Gracias por tu consulta! Un asesor comercial continuará la atención y te ayudará a encontrar la mejor opción. Puede contactarte desde otro número."});
         await logEvent(db,run.id,"message_sent",node.node_key,{reason:"handoff_notice"});
       } catch (err) {
         await logEvent(db,run.id,"error",node.node_key,{reason:"handoff_notice_failed",detail:err instanceof Error?err.message:String(err)});
@@ -752,7 +753,7 @@ async function advanceFromNodeKey(
           conversationId: run.conversation_id!,
           stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.prompt_text, run.vars),
+          text: interpolateVars(node.node_key === "vehicle_interest" ? vehiclePrompt(cfg.prompt_text, run.vars) : cfg.prompt_text, run.vars),
         });
         await logEvent(db, run.id, "message_sent", node.node_key, {
           node_type: "collect_input",
@@ -1146,8 +1147,10 @@ async function handleReplyForActiveRun(
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
     const captured = message.text.trim();
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
-      const newVars = { ...run.vars, [cfg.var_key]: captured };
-      const nextKey = cfg.next_node_key;
+      const vehicle = isSales && currentNode.node_key === "vehicle_interest" && cfg.var_key === "vehiculo"
+        ? takeVehicleReply(run.vars, captured) : null;
+      const newVars = vehicle ? vehicle.vars : { ...run.vars, [cfg.var_key]: captured };
+      const nextKey = vehicle?.refine ? currentNode.node_key : cfg.next_node_key;
       if (!(await claimReplyTransition(db, run, nextKey, { vars: newVars }))) {
         return lostReplyRace(db, run, currentNode.node_key);
       }
@@ -1180,6 +1183,7 @@ async function handleReplyForActiveRun(
       : undefined;
     if (isSales && capture && captureKey === "tiene_capital") {
       const cv = capture.vars as Record<string,unknown>;
+      if (currentNode.node_key === "capital") delete cv._intake_opening;
       const noTarget = matchReplyId(currentNode, "no");
       const yesTarget = matchReplyId(currentNode, "si");
       if (matched === noTarget) { cv.tiene_capital = "NO"; delete cv.capital; }
@@ -1339,6 +1343,8 @@ async function startNewRun(
   input: DispatchInboundInput,
   nodes: Map<string, FlowNodeRow>,
 ): Promise<DispatchInboundResult> {
+  const unified = (flow.trigger_config as Record<string, unknown>).sales_intake === true && nodes.get(flow.entry_node_id!)?.config.next_node_key === "vehicle_interest" && nodes.has("capital");
+  const openingVars = unified && input.message.kind === "text" ? initialVehicleVars(input.message.text) : {};
   // INSERT — partial unique index `idx_one_active_run_per_contact`
   // catches concurrent inserts with 23505. We catch and return as
   // consumed:true (the parallel webhook handles it).
@@ -1358,7 +1364,7 @@ async function startNewRun(
       conversation_id: input.conversationId,
       status: "active",
       current_node_key: flow.entry_node_id,
-      ...((flow.trigger_config as Record<string, unknown>).sales_intake === true ? { vars: {} } : {}),
+      ...((flow.trigger_config as Record<string, unknown>).sales_intake === true ? { vars: openingVars } : {}),
     })
     .select("*")
     .maybeSingle();
@@ -1399,7 +1405,7 @@ async function startNewRun(
     await executeHandoff(db, run, { node_key: "human_request", config: { round_robin: true, note: "Solicitud inicial de atención humana. Mensaje: " + input.message.text } } as unknown as FlowNodeRow);
     return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
   }
-  const intakeEntry = (flow.trigger_config as Record<string, unknown>).sales_intake === true && run.vars.vehiculo && nodes.has("resources") ? "resources" : flow.entry_node_id!;
+  const intakeEntry = unified && alreadySpecified(run.vars) ? "capital" : (flow.trigger_config as Record<string, unknown>).sales_intake === true && run.vars.vehiculo && nodes.has("resources") ? "resources" : flow.entry_node_id!;
   const outcome = await advanceFromNodeKey(db, run, intakeEntry, nodes);
   return {
     consumed: true,

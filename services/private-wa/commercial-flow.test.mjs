@@ -49,3 +49,49 @@ test('invalid options do not repeat and only one reminder is sent',()=>{
  const reminder=idleAction(invalid.state,300000);assert.equal(reminder.text,promptFor(s));
  const again=replyToRun(reminder.state,'barco','m3',400000);assert.equal(again.text,'');assert.equal(idleAction(again.state,500000),null);assert.equal(idleAction(again.state,600000).state.status,'timeout');
 });
+
+
+const adaptive={entry_node_id:'start',nodes:[
+ {node_key:'start',node_type:'start',config:{next_node_key:'vehicle_interest'}},
+ {node_key:'vehicle_interest',node_type:'collect_input',config:{prompt_text:'¡Hola! ¿Qué estás buscando: auto, moto o camioneta?',var_key:'vehiculo',next_node_key:'capital'}},
+ {node_key:'capital',node_type:'send_buttons',config:{text:'¿Contás con capital?',save_var_key:'tiene_capital',buttons:[{title:'NO',reply_id:'no',next_node_key:'cuota'}]}},
+ {node_key:'cuota',node_type:'collect_input',config:{prompt_text:'Cuota',var_key:'cuota',next_node_key:'despedida'}},
+ {node_key:'despedida',node_type:'send_message',config:{text:'Otro número',next_node_key:'handoff'}},
+ {node_key:'handoff',node_type:'handoff',config:{round_robin:true}}
+]};
+test('asks one detail after a generic vehicle reply and preserves both answers',()=>{
+ let s=newRun(adaptive,'¿Cuál es el precio del vehículo?','a1',0);
+ assert.match(promptFor(s),/orientarte con el precio/);
+ let r=replyToRun(s,'Hola me interesa comprar un auto','a2',1);
+ assert.equal(r.state.node,'vehicle_interest');assert.match(r.text,/algún modelo en mente/);
+ assert.equal(r.state.vars.vehiculo,'Hola me interesa comprar un auto');
+ r=replyToRun(r.state,'Toyota Corolla 2017','a3',2);
+ assert.equal(r.state.node,'capital');assert.match(r.state.vars.vehiculo,/Corolla 2017/);
+});
+test('does not repeat the clarification if the customer remains undecided',()=>{
+ let s=newRun(adaptive,'Hola','a1',0);
+ s=replyToRun(s,'Una camioneta','a2',1).state;
+ s=replyToRun(s,'No sé, cualquiera','a3',2).state;
+ assert.equal(s.node,'capital');assert.match(s.vars.vehiculo,/cualquiera/);
+});
+test('specific model or explicit no preference needs no clarification',()=>{
+ for(const text of ['Honda Tornado 300','Toyota Hilux 2017','No lo sé, cualquier auto','Un Volkswagen Gol Trend']){
+  const s=newRun(adaptive,'Hola','a1',0);
+  assert.equal(replyToRun(s,text,'a2',1).state.node,'capital',text);
+ }
+});
+test('uses a clear initial model and avoids treating a trade-in as the desired model',()=>{
+ const s=newRun(adaptive,'¿Cuánto sale una Toyota Hilux 2017?','a1',0);
+ assert.equal(s.node,'capital');assert.match(promptFor(s),/orientarte con el precio/);
+ assert.match(s.vars.vehiculo,/Hilux 2017/);
+ const next=replyToRun(s,'NO','a2',1).state;
+ assert.equal(next.vars._intake_opening,undefined);assert.equal(next.node,'cuota');
+ const trade=newRun(adaptive,'Tengo una Hilux para entregar, busco un auto','a1',0);
+ assert.equal(trade.node,'vehicle_interest');assert.equal(trade.vars.vehiculo,undefined);
+});
+test('responds to a generic initial interest without asking for the type again',()=>{
+ const s=newRun(adaptive,'Hola me interesa comprar un auto','a1',0);
+ assert.equal(s.node,'vehicle_interest');assert.match(promptFor(s),/algún modelo en mente/);
+ const r=replyToRun(s,'No lo sé','a2',1);
+ assert.equal(r.state.node,'capital');assert.match(r.state.vars.vehiculo,/auto/);
+});
