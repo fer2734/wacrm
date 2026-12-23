@@ -5,6 +5,7 @@ import {supabaseAdmin} from '@/lib/flows/admin-client';
 import {processAssignmentEmails} from './assignment-email';
 import {processDailySellerReports} from './daily-seller-report';
 import {processIdleSalesRuns} from './sales-followup';
+import {processQualityFollowups} from './quality-followup';
 import {processMemberDeletions} from '@/lib/auth/member-deletion';
 type State={started:boolean;busy:boolean;lastTick:string|null;lastSuccess:string|null};
 const host=globalThis as typeof globalThis&{valleFollowupWorker?:State};
@@ -22,11 +23,11 @@ async function reconcileSales(){
 export function startFollowupWorker(){startPushWorker();if(host.valleFollowupWorker?.started)return;const state:State={started:true,busy:false,lastTick:null,lastSuccess:null};host.valleFollowupWorker=state;
  // Stagger periodic work and keep commercial timeouts independent of email
  // delivery. Never start every pending job together after a slow database response.
- const jobs=[{name:'sales',run:processIdleSalesRuns,ms:15000,lane:0},{name:'sales-health',run:reconcileSales,ms:300000,lane:0},{name:'agenda-email',run:processAgendaEmails,ms:15000,lane:1},{name:'assignment-email',run:processAssignmentEmails,ms:15000,lane:1},{name:'member-deletions',run:processMemberDeletions,ms:60000,lane:1},{name:'daily-seller-report',run:processDailySellerReports,ms:60000,lane:1}].map((job,i)=>({...job,next:Date.now()+i*2500,failures:0}));
+ const jobs=[{name:'sales',run:processIdleSalesRuns,ms:15000,lane:0},{name:'sales-health',run:reconcileSales,ms:300000,lane:0},{name:'quality-followup',run:processQualityFollowups,ms:30000,lane:2},{name:'agenda-email',run:processAgendaEmails,ms:15000,lane:1},{name:'assignment-email',run:processAssignmentEmails,ms:15000,lane:1},{name:'member-deletions',run:processMemberDeletions,ms:60000,lane:1},{name:'daily-seller-report',run:processDailySellerReports,ms:60000,lane:1}].map((job,i)=>({...job,next:Date.now()+i*2500,failures:0}));
  const active=new Set<number>();
  const tick=async()=>{
   const now=Date.now();state.lastTick=new Date(now).toISOString();
-  for(const lane of [0,1]){
+  for(const lane of [0,1,2]){
    if(active.has(lane))continue;
    const job=jobs.filter(j=>j.lane===lane&&j.next<=now).sort((a,b)=>a.next-b.next)[0];
    if(!job)continue;
