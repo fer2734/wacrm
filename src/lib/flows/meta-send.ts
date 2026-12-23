@@ -71,6 +71,8 @@ interface SendTextEngineArgs {
   conversationId: string
   stopWhenAssigned?: boolean
   idleResumeRunId?: string
+  /** Optional last-moment check for scheduled service follow-ups. */
+  beforeSend?: () => Promise<void>
   contactId: string
   text: string
   /** Marks the persisted message row `ai_generated = true` so the inbox
@@ -127,6 +129,7 @@ export async function engineSendText(
 
   const attempt = async (phone: string): Promise<string> => {
     if (args.stopWhenAssigned || args.aiGenerated) await assertBotCanSend(db, args.accountId, args.conversationId, args.idleResumeRunId)
+    await args.beforeSend?.()
     const r = await sendTextMessage({
       phoneNumberId,
       accessToken,
