@@ -8,7 +8,7 @@ import { AudioTranscription } from "@/components/inbox/audio-transcription";
 import { displayLocalPhone, localMobileToWhatsApp } from '@/lib/whatsapp/phone-utils';
 import {botSummaryGroups,formatBotSummary} from "@/lib/inbox/bot-summary";
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
-import {ArrowLeft,CalendarPlus,Check,ChevronDown,Copy,LockKeyhole,MessageCircle,LogOut,Mic,MoreVertical,ArrowRightLeft,Paperclip,Pencil,Plus,RefreshCw,ListFilter,Search,Send,Square,X} from "lucide-react";
+import {ArrowLeft,CalendarPlus,Check,ChevronDown,Copy,LockKeyhole,MessageCircle,LogOut,Mic,MoreVertical,ArrowRightLeft,Paperclip,Pencil,Plus,RefreshCw,Eraser,Trash2,ListFilter,Search,Send,Square,X} from "lucide-react";
 import {toast} from "sonner";
 import {Dialog,DialogContent,DialogHeader,DialogTitle} from "@/components/ui/dialog";
 import {DropdownMenu,DropdownMenuTrigger,DropdownMenuContent,DropdownMenuItem} from "@/components/ui/dropdown-menu";
@@ -22,7 +22,7 @@ import {NoteContent,formatNote} from "@/components/inbox/note-content";
 import {useContactActivity} from "@/lib/inbox/contact-activity";
 import {cacheGeneration} from "@/lib/inbox/persistent-cache";
 import {navigationLive} from "@/lib/supabase/navigation-cache";
-import {readSharedList} from "@/lib/supabase/shared-list-cache";
+import {readSharedList,resetSharedLists} from "@/lib/supabase/shared-list-cache";
 import {readTimeoutSignal} from "@/lib/supabase/read-timeout";
 import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 
@@ -35,7 +35,7 @@ function crmInfo(m:CRMMatch){return m.sales_info??formatBotSummary(m.vars);}
 const localStage=(c:Chat)=>c.stage_confirmed?c.stage:"Sin estado";
 type PrivateNote={id:string;body:string;audio_path:string|null;created_at:string};
 type Msg={message_id:string;body:string;kind:string;from_me:boolean;has_media:boolean;sent_at:string};
-type Inbox={id:string;name:string;linked_number:string|null};
+type Inbox={id:string;name:string;linked_number:string|null;history_cleared_at?:string|null};
 type Handoff={accountId:string;userId:string;inboxId:string;phone:string};
 const handoffKey="wacrm:private-handoff";
 const digitsOnly=(p:string|null|undefined)=>(p||"").replace(/\D/g,"");
@@ -118,18 +118,41 @@ function PrivateAudio({path}:{path:string}){
  return url?<div><audio src={url} controls className="max-w-full w-56"/><AudioTranscription key={path} sourceKey={"private-note:"+path} src={url}/></div>:<button className="rounded border px-2 py-1 text-xs" disabled={busy} onClick={()=>void load()}>{busy?"Cargando…":"Reproducir nota de voz"}</button>;
 }
 export default function PrivateWhatsappPage(){
+ const {accountRole,profileLoading}=useAuth();
+ if(profileLoading||!accountRole)return null;
+ if(accountRole!=="agent")return <p className="p-6 text-sm text-muted-foreground">WhatsApp privado está disponible únicamente para asesores.</p>;
+ return <PrivateWhatsappContent/>;
+}
+function PrivateWhatsappContent(){
  const {accountId,user}=useAuth(),db=useMemo(()=>createClient(),[]);
  const [inboxes,setInboxes]=useState<Inbox[]>([]),[selectedInbox,setSelectedInbox]=useState(""),[loading,setLoading]=useState(true),[adding,setAdding]=useState(false),[renaming,setRenaming]=useState(false),[draft,setDraft]=useState(""),[saving,setSaving]=useState(false);
  const [handoff,setHandoff]=useState<Handoff|null>(null);
  const finishHandoff=useCallback(()=>{try{sessionStorage.removeItem(handoffKey);}catch{}setHandoff(null);},[]);
- const load=useCallback(async()=>{if(!accountId||!user?.id)return;const {data,error}=await db.from("private_wa_inboxes").select("id,name,linked_number").eq("account_id",accountId).eq("user_id",user.id).order("created_at").order("id");if(error){setLoading(false);return;}const rows=(data||[]) as Inbox[];setInboxes(rows);
+ const load=useCallback(async()=>{if(!accountId||!user?.id)return;const {data,error}=await db.from("private_wa_inboxes").select("id,name,linked_number,history_cleared_at").eq("account_id",accountId).eq("user_id",user.id).order("created_at").order("id");if(error){setLoading(false);return;}const rows=(data||[]) as Inbox[];setInboxes(rows);
  let target:Handoff|null=null;try{const raw=sessionStorage.getItem(handoffKey);if(raw){const v=JSON.parse(raw) as Handoff;if(v.accountId===accountId&&v.userId===user.id&&/^\d{10,15}$/.test(v.phone)&&rows.some(i=>i.id===v.inboxId&&i.linked_number))target=v;else sessionStorage.removeItem(handoffKey);}}catch{}
  if(target){setHandoff(target);setSelectedInbox(target.inboxId);}else setSelectedInbox(id=>rows.some(i=>i.id===id)?id:rows.find(i=>i.id===query("box"))?.id||rows[0]?.id||"");setLoading(false);},[db,accountId,user?.id]);
  useEffect(()=>{void load();const timer=setInterval(()=>{if(document.visibilityState==="visible")void load();},60000);return()=>clearInterval(timer);},[load]);
  useEffect(()=>{const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(t==="private_wa_inboxes"||t==="*")void load();};window.addEventListener("wacrm:cache-change",changed);return()=>window.removeEventListener("wacrm:cache-change",changed);},[load]);
  const current=inboxes.find(i=>i.id===selectedInbox);
+ async function manageHistory(action:"clear-history"|"delete-inbox"){
+  if(!current||saving)return;
+  const deleting=action==="delete-inbox";
+  if(deleting!==!current.linked_number)return;
+  const prompt=deleting?'¿Eliminar esta bandeja sin número y sus datos privados? Esta acción no se puede deshacer.':
+   '¿Borrar todos los mensajes y las notas privadas de '+current.name+'? Se conservará la vinculación, las etapas y las copias ya compartidas en el CRM. Los mensajes anteriores no volverán a importarse.';
+  if(!confirm(prompt))return;setSaving(true);
+  try{
+   const result=await request(action,{inboxId:current.id,expectedLinkedNumber:current.linked_number,confirmed:true}).then(r=>r.json());
+   resetSharedLists();
+   if(deleting){finishHandoff();setInboxes(rows=>rows.filter(i=>i.id!==current.id));setSelectedInbox("");}
+   else if(typeof result.cutoff==="string")setInboxes(rows=>rows.map(i=>i.id===current.id?{...i,history_cleared_at:result.cutoff}:i));
+   await load();
+   if(result.warning)toast.warning(result.warning);
+   else toast.success(deleting?"Bandeja eliminada.":"Historial privado eliminado.");
+  }catch(error){toast.error(error instanceof Error?error.message:"No se pudo eliminar.");}finally{setSaving(false);}
+ }
  async function saveName(){if(!accountId||!user?.id||!draft.trim()||saving)return;setSaving(true);try{
-  if(adding){const {data,error}=await db.from("private_wa_inboxes").insert({account_id:accountId,user_id:user.id,name:draft.trim().slice(0,80)}).select("id,name,linked_number").single();if(error||!data)throw Error();setInboxes(v=>[...v,data as Inbox]);setSelectedInbox(data.id);}
+  if(adding){const {data,error}=await db.from("private_wa_inboxes").insert({account_id:accountId,user_id:user.id,name:draft.trim().slice(0,80)}).select("id,name,linked_number,history_cleared_at").single();if(error||!data)throw Error();setInboxes(v=>[...v,data as Inbox]);setSelectedInbox(data.id);}
   else if(current){const {error}=await db.from("private_wa_inboxes").update({name:draft.trim().slice(0,80)}).eq("id",current.id).eq("account_id",accountId).eq("user_id",user.id);if(error)throw error;setInboxes(v=>v.map(i=>i.id===current.id?{...i,name:draft.trim()}:i));}
   setAdding(false);setRenaming(false);setDraft("");void load();
  }catch{toast.error("No se pudo guardar la bandeja");}finally{setSaving(false);}}
@@ -138,11 +161,12 @@ export default function PrivateWhatsappPage(){
  {inboxes.map(i=><option key={i.id} value={i.id}>{i.name}{i.linked_number?" · "+display(i.linked_number):""}</option>)}
  </select>);
  const accountActions=<>{current&&<button className={actionClass} aria-label="Editar nombre de bandeja" title="Editar nombre de bandeja" onClick={()=>{setDraft(current.name);setRenaming(v=>!v);setAdding(false);}}><Pencil className="size-4"/></button>}
+ {current&&<button className={actionClass} disabled={saving} aria-label={current.linked_number?"Borrar historial privado":"Eliminar bandeja sin número"} title={current.linked_number?"Borrar historial privado":"Eliminar bandeja sin número"} onClick={()=>void manageHistory(current.linked_number?"clear-history":"delete-inbox")}>{current.linked_number?<Eraser className="size-4" />:<Trash2 className="size-4"/>}</button>}
  <button className={actionClass} aria-label="Agregar otro WhatsApp" title="Agregar otro WhatsApp" onClick={()=>{setDraft("WhatsApp "+(inboxes.length+1));setAdding(v=>!v);setRenaming(false);}}><Plus className="size-5"/></button></>;
  return <div className="wa-private flex h-full min-h-0 min-w-0 flex-col gap-0">
  <div className={(current?"hidden lg:flex":"flex")+" shrink-0 items-center gap-1 border-b border-border bg-card p-1.5"}><MessageCircle className="size-5 shrink-0 text-primary" aria-label="Cuenta de WhatsApp"/>{accountSelector}{accountActions}</div>
  {(adding||renaming)&&<form onSubmit={e=>{e.preventDefault();void saveName();}} className="flex shrink-0 gap-1 rounded border border-border bg-card p-2"><input autoFocus value={draft} maxLength={80} onChange={e=>setDraft(e.target.value)} placeholder="Nombre de la bandeja" className="min-w-0 flex-1 rounded border border-input bg-background px-2 text-sm"/><button className={button} disabled={saving||!draft.trim()}>{adding?"Agregar":"Guardar"}</button><button type="button" className={actionClass} aria-label="Cancelar" onClick={()=>{setAdding(false);setRenaming(false);}}><X className="size-4"/></button></form>}
- <div className="min-h-0 flex-1">{current?<PrivateInbox key={current.id} inbox={current} onLinked={load} handoffPhone={handoff?.inboxId===current.id?handoff.phone:""} onHandoffHandled={finishHandoff} accountSelector={accountSelector} accountActions={accountActions}/>:<p className="p-4 text-center text-sm text-muted-foreground">{loading?"Cargando bandejas…":"Agregá un WhatsApp privado con el botón +."}</p>}</div></div>;
+ <div className="min-h-0 flex-1">{current?<PrivateInbox key={current.id+":"+(current.history_cleared_at||"")} inbox={current} onLinked={load} handoffPhone={handoff?.inboxId===current.id?handoff.phone:""} onHandoffHandled={finishHandoff} accountSelector={accountSelector} accountActions={accountActions}/>:<p className="p-4 text-center text-sm text-muted-foreground">{loading?"Cargando bandejas…":"Agregá un WhatsApp privado con el botón +."}</p>}</div></div>;
 }
 function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelector,accountActions}:{inbox:Inbox;onLinked:()=>Promise<void>;handoffPhone:string;onHandoffHandled:()=>void;accountSelector:ReactNode;accountActions:ReactNode}){
  const [chatsReady,setChatsReady]=useState(false);
@@ -176,7 +200,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  const {ask:askMenu,dialog:menuNoteDialog}=useStageNote(menuChat?.chat_id||"");
  const currentChatRef=useRef("");currentChatRef.current=selected;
  const recordTarget=useRef<{chat:string;internal:boolean}|null>(null);
- const commandPending=useRef(false),polling=useRef(false),lastStatus=useRef(""),statusSeq=useRef(0),linkedRef=useRef(inbox.linked_number||"");
+ const commandPending=useRef(false),polling=useRef(false),lastStatus=useRef(""),statusSeq=useRef(0),qrSeenAt=useRef(0),linkedRef=useRef(inbox.linked_number||"");
  const call=useCallback((action:string,body:Record<string,unknown>={})=>request(action,{...body,inboxId:inbox.id}),[inbox.id]);
  const active=chats.find(c=>c.chat_id===selected),connected=status.status==="connected"&&status.phone===linked;
  const recovering=["starting","reconnecting","binding"].includes(status.status||"");
@@ -190,17 +214,19 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  const refreshStatus=useCallback(async()=>{if(commandPending.current||polling.current)return;polling.current=true;const ticket=++statusSeq.current;try{
   const r=await fetch("/api/private-wa/session?inboxId="+encodeURIComponent(inbox.id),{cache:"no-store",signal:readTimeoutSignal(15000)});const s=await r.json() as Status;
   if(ticket!==statusSeq.current||commandPending.current)return;
-  if(r.ok){setStatus(s);if(s.pairPhone)setPhone(p=>p||s.pairPhone||"");if(s.status==="connected"){if(lastStatus.current!=="connected")setLinkOpen(false);if(s.phone&&linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}}lastStatus.current=s.status||"";}else setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified",error:s.error}));
- }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified",error:"No se pudo comprobar el estado. La sesión no se ha cerrado."}));}finally{polling.current=false;}},[inbox.id,onLinked]);
+  if(r.ok){if(s.source==="gateway"&&s.qr)qrSeenAt.current=Date.now();
+   if(s.status==="unverified"){setStatus(prev=>prev.qr&&Date.now()-qrSeenAt.current<20000?{...prev,error:"Verificando el QR con el servidor…"}:s);}else{setStatus(s);if(!s.qr)qrSeenAt.current=0;}
+   if(s.pairPhone)setPhone(p=>p||s.pairPhone||"");if(s.status==="connected"){if(lastStatus.current!=="connected")setLinkOpen(false);if(s.phone&&linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}}lastStatus.current=s.status||"";}else setStatus(prev=>prev.qr&&Date.now()-qrSeenAt.current<20000?{...prev,error:"Verificando el QR con el servidor…"}:{lastHealthAt:prev.lastHealthAt,status:"unverified",error:s.error});
+ }catch{if(ticket===statusSeq.current&&!commandPending.current)setStatus(prev=>prev.qr&&Date.now()-qrSeenAt.current<20000?{...prev,error:"Verificando el QR con el servidor…"}:{lastHealthAt:prev.lastHealthAt,status:"unverified",error:"No se pudo comprobar el estado. La sesión no se ha cerrado."});}finally{polling.current=false;}},[inbox.id,onLinked]);
  const loadChats=useCallback(async()=>{if(!accountId||!user?.id||!linked||chatLoadingRef.current)return;chatLoadingRef.current=true;const generation=cacheGeneration();try{
- const authorized=()=>db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,wa_note_created_at,wa_note_modified_at,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at,bot_state").match(scope);
- const all=await readSharedList<Chat>({table:"private_wa_chats",key:inbox.id+":"+linked,identity:accountId+":"+user.id,linked,id:r=>r.chat_id,sort:(a,b)=>(b.last_message_at||"").localeCompare(a.last_message_at||"")||a.chat_id.localeCompare(b.chat_id),
+ const authorized=()=>{const q=db.from("private_wa_chats").select("chat_id,name,phone,alias,labels,wa_note,wa_note_created_at,wa_note_modified_at,local_note,stage,stage_confirmed,stage_reviewed_at,archived,unread_count,last_message,last_message_at,bot_state").match(scope);return inbox.history_cleared_at?q.gt("last_message_at",inbox.history_cleared_at):q;};
+ const all=await readSharedList<Chat>({table:"private_wa_chats",key:inbox.id+":"+linked+":"+(inbox.history_cleared_at||""),identity:accountId+":"+user.id,linked,id:r=>r.chat_id,sort:(a,b)=>(b.last_message_at||"").localeCompare(a.last_message_at||"")||a.chat_id.localeCompare(b.chat_id),
  full:async()=>{const result:Chat[]=[];const size=500;for(let offset=0;;offset+=size){const {data,error}=await authorized().order("last_message_at",{ascending:false,nullsFirst:false}).order("chat_id").range(offset,offset+size-1);if(error)throw error;result.push(...((data??[]) as Chat[]));if(!data||data.length<size)break;}return result;},
  delta:async ids=>{const {data,error}=await authorized().in("chat_id",ids);if(error)throw error;return (data??[]) as Chat[];}
  });
  if(generation!==cacheGeneration()||linkedRef.current!==linked)return;
  setChats(old=>JSON.stringify(old)===JSON.stringify(all)?old:all);setChatsReady(true);setChatLoadError(false);
- }catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope,inbox.id]);
+ }catch{setChatLoadError(true);}finally{chatLoadingRef.current=false;}},[db,accountId,user?.id,linked,scope,inbox.id,inbox.history_cleared_at]);
  const loadCrmMatches=useCallback(async()=>{if(!linked||!accountId||!user?.id||crmMatchesRunning.current)return;crmMatchesRunning.current=true;const ticket=++crmMatchesRequest.current;const scopeKey=accountId+":"+user.id+":"+inbox.id+":"+linked;try{const cache=legacyMatchesCache.current;const canonical=await db.rpc("private_wa_crm_stage_matches",{p_inbox:inbox.id});if(ticket!==crmMatchesRequest.current)return;if(canonical.error||!Array.isArray(canonical.data)){setCrmMatchesReady(false);return;}const update=(legacy:CRMMatch[])=>{const list=[...legacy,...canonical.data] as CRMMatch[];const next=Object.fromEntries(list.map(m=>[m.chat_id,m]));setCrmMatches(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setCrmMatchesReady(true);};update(cache?.scope===scopeKey?cache.rows:[]);if(canManageMembers&&(!cache||cache.scope!==scopeKey||Date.now()-cache.at>120000)){const legacy=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:null});if(ticket===crmMatchesRequest.current&&!legacy.error&&Array.isArray(legacy.data)){const rows=(legacy.data as CRMMatch[]).filter(m=>!m.conversation_id||!m.stage_id);legacyMatchesCache.current={scope:scopeKey,at:Date.now(),rows};update(rows);}}}catch{if(ticket===crmMatchesRequest.current)setCrmMatchesReady(false);}finally{crmMatchesRunning.current=false;}},[db,linked,accountId,user?.id,inbox.id,canManageMembers]);
  const loadCrmDetail=useCallback(async()=>{if(!selected||!linked)return;const id=selected;const {data,error}=await db.rpc("private_wa_crm_matches",{p_inbox:inbox.id,p_chat:id});if(!error&&currentChatRef.current===id){const next=(data as CRMMatch[]|null)?.[0]??null;setCrmDetail(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,linked,inbox.id]);
  useEffect(()=>{if(!chatsReady)return;void loadCrmMatches();const refresh=()=>{if(document.visibilityState==="visible")void loadCrmMatches();};const timer=setInterval(refresh,120000);window.addEventListener("wacrm:sales-stage-changed",refresh);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);return()=>{clearInterval(timer);window.removeEventListener("wacrm:sales-stage-changed",refresh);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};},[loadCrmMatches,chatsReady]);
@@ -224,7 +250,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
   const next=((data??[]) as Msg[]).reverse();
   if(currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
  }catch{if(currentChatRef.current===selected)setMessageLoadError(true);}finally{messageLoadingRef.current=false;}},[db,selected,linked,accountId,user?.id,scope,limit]);
- useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus]);
+ useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,(!connected&&(!linked||linkOpen||needsLink||recovering))?2500:15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus,connected,linked,linkOpen,needsLink,recovering]);
  useEffect(()=>{void loadChats();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"){setNow(Date.now());if(!navigationLive()||++tick%8===0)void loadChats();}},15000);return()=>clearInterval(id);},[loadChats]);
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);
  useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},120000);return()=>clearInterval(id);},[loadNotes]);
@@ -268,8 +294,8 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  useEffect(()=>()=>{stream.current?.getTracks().forEach(t=>t.stop());},[]);
  async function command(a:string){
  if(commandPending.current)return;commandPending.current=true;++statusSeq.current;setBusy(true);setError("");
- setStatus(prev=>({...prev,qr:null,code:null,error:undefined,status:"starting"}));
- try{const res=await call(a,{phone:localMobileToWhatsApp(phone)||phone.replace(/\D/g,"")});const s=await res.json() as Status;setStatus(s);
+ qrSeenAt.current=0;setStatus(prev=>({...prev,qr:null,code:null,error:undefined,status:"starting"}));
+ try{const res=await call(a,{phone:localMobileToWhatsApp(phone)||phone.replace(/\D/g,"")});const s=await res.json() as Status;if(s.qr)qrSeenAt.current=Date.now();setStatus(s);
   if(a==="logout"){setLinkOpen(false);lastStatus.current="disconnected";}
   if(s.phone&&s.status==="connected"){if(linkedRef.current!==s.phone){linkedRef.current=s.phone;setLinked(s.phone);void onLinked();}setLinkOpen(false);}
  }catch(e){setError(e instanceof Error?e.message:"Error");setStatus(prev=>({lastHealthAt:prev.lastHealthAt,status:"unverified"}));}
@@ -369,7 +395,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
    {status.qr&&<div className="space-y-1 text-center"><img src={status.qr} alt="QR privado de vinculación" className="mx-auto w-48 rounded bg-white p-2"/><p className="text-muted-foreground">Escaneá el QR desde Dispositivos vinculados. Se actualiza automáticamente.</p></div>}
    {status.status==="pairing"&&!status.qr&&!status.code&&<p role="status">Esperando el código de vinculación…</p>}
    {status.code&&display(status.pairPhone)===display(phone)&&<PairingCode code={status.code} phone={display(status.pairPhone)}/>}
-   <button className={button} disabled={busy} onClick={()=>void command("start")}>{status.qr?"Mostrar QR vigente":"Generar QR"}</button>
+   <button className={button} disabled={busy} onClick={()=>void (status.qr?refreshStatus():command("start"))}>{status.qr?"Actualizar QR vigente":"Generar QR"}</button>
    <div className="flex gap-1"><input className="min-w-0 flex-1 rounded border border-input bg-background px-2" value={display(phone)} onChange={e=>setPhone(e.target.value)} placeholder="Ej. 2984123456" inputMode="tel" readOnly={!!linked}/><button className={button} disabled={busy||!phone} onClick={()=>void command("pair")}>Generar código</button></div>
    <p className="text-muted-foreground">WhatsApp → Dispositivos vinculados → Vincular dispositivo. Para código, elegí vincular con número de teléfono.</p>
   </>}
