@@ -9,6 +9,7 @@ import {createMediaCache} from './media-cache.mjs';
 import {createPrivateBot} from './commercial-runner.mjs';
 import {createSyncQueue} from './sync-queue.mjs';
 import {createCallbackQueue} from './callback-queue.mjs';
+import {createMemoryGuard} from './memory-guard.mjs';
 const {Client,LocalAuth,MessageMedia}=WA;
 // Keep the profile on unexpected library logout; explicit user logout remains supported.
 class PersistentLocalAuth extends LocalAuth {
@@ -200,12 +201,13 @@ async function queueRecovery(s,chat,m){
 }
 function queueEvent(s,m){
  if(s.closed||!human(m))return;
+ s.lastActivityAt=Date.now();s.eventPending=(s.eventPending||0)+1;
  s.events=s.events.then(async()=>{
  if(s.closed||s.status!=='connected'){s.recover=true;return;}
  const chat=await m.getChat();if(chat.isLocked||!validChat(idOf(chat.id)))return;
  await write(s,chat,[m],null,!m.fromMe&&idOf(chat.id).endsWith('@lid'));
  try{await bot.handle(s,chat,m);}catch(e){s.recover=true;console.error('[private-wa-bot] event failed');}
- }).catch(()=>{s.syncError=true;s.recover=true;});
+ }).catch(()=>{s.syncError=true;s.recover=true;}).finally(()=>{s.eventPending--;s.lastActivityAt=Date.now();});
 }
 // Only clear Chromium's orphaned singleton locks, never the authentication data.
 async function clearOrphanedLock(s){
@@ -321,6 +323,7 @@ http.createServer(async(req,res)=>{
   return response(res,ok?200:503,{ok,sessions:all.length,connected:all.filter(s=>s.status==='connected').length,recovering:all.filter(s=>['starting','reconnecting','binding'].includes(s.status)).length,requiresLink:all.filter(s=>s.requiresLink).length,stuck:stuck.length});
  }
  if(!auth(req))return response(res,401,{error:'Unauthorized'});
+ let activeSession;
  try{
  const url=new URL(req.url,'http://localhost'),m=url.pathname.match(/^\/session\/([a-f0-9-]{36})\/([a-f0-9-]{36})\/(start|status|pair|logout|send|new-chat|media|archive|read|sync)$/i),account=req.headers['x-account-id'];
  if(!m||!uuid.test(m[1])||!uuid.test(m[2])||!uuid.test(account||''))return response(res,404,{error:'Not found'});
@@ -348,6 +351,7 @@ http.createServer(async(req,res)=>{
   if(cached){res.writeHead(200,{'content-type':cached.mime,'cache-control':'no-store','content-length':cached.bytes.length});return res.end(cached.bytes);}
  }
  if(!s||s.status!=='connected'||!s.client||body.linkedNumber!==s.phone)return response(res,409,{error:'WhatsApp no conectado o número distinto'});
+ activeSession=s;s.apiPending=(s.apiPending||0)+1;s.lastActivityAt=Date.now();
  if(action==='sync'){void sync(s,body.backfill===true);return response(res,200,state(s));}
  if(action==='new-chat'){
    const phone=String(body.phone||''),text=typeof body.text==='string'?body.text.trim():'';
@@ -388,6 +392,7 @@ http.createServer(async(req,res)=>{
  }
  return response(res,405,{error:'Method not allowed'});
  }catch{return response(res,500,{error:'No se pudo completar la operación privada'});}
+ finally{if(activeSession){activeSession.apiPending--;activeSession.lastActivityAt=Date.now();}}
 }).listen(Number(process.env.PORT||3001),'0.0.0.0');
 const root=path.join(dir,'web-inbox');await fs.mkdir(root,{recursive:true,mode:0o700});
 async function restoreSlot(account,user,inbox){
@@ -422,6 +427,17 @@ async function sendHealth(s){
  finally{s.telemetryPending=false;}
 }
 setInterval(()=>{for(const s of sessions.values())void sendHealth(s);},30000).unref();
+// Chromium's WhatsApp Web store can grow across long-running sessions. Recycle
+// just the overstressed idle browser through the existing recoverable profile.
+const inspectMemory=createMemoryGuard({
+ hasPending:s=>syncQueue.hasPending(s),
+ recycle:async(s,memory)=>{
+  console.info('[private-wa] memory recovery', {residentMiB:Math.round(memory.residentMiB),swapMiB:Math.round(memory.swapMiB)});
+  s.failureKind='memory_recovery';
+  await reconnect(s,false);
+ }
+});
+setInterval(()=>{void inspectMemory(sessions.values()).catch(()=>console.warn('[private-wa] memory sample unavailable'));},67000).unref();
 // Live message_create events remain immediate; periodic reconciliation is a safety net.
 setInterval(()=>{for(const s of sessions.values())if(Date.now()>=(s.syncRetryAt||0)&&(s.recover||s.syncError||Date.now()-Date.parse(s.lastSyncAt||0)>=300000))void sync(s);},60000).unref();
 setInterval(()=>{supervisorAt=Date.now();for(const s of sessions.values()){

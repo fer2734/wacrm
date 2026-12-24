@@ -13,7 +13,7 @@ export function createSyncQueue(run,onError=()=>{}){
    }
   }finally{draining=false;if(pending.size)void drain();}
  }
- return {enqueue(session,backfill=false){
+ return {hasPending(session){return pending.has(session);},enqueue(session,backfill=false){
   pending.set(session,!!backfill||!!pending.get(session));
   void drain();
  }};
