@@ -72,7 +72,11 @@ export async function POST(req:Request){
   const {data,error}=await db.from("private_wa_chats").select("chat_id,sync_cursor,sync_cursor_at").match(scope).order("chat_id").range(Math.max(0,Number(v.offset)||0),Math.max(0,Number(v.offset)||0)+499);
   return error?reply({error:"Database unavailable"},500):reply({rows:data});
  }
- if(v.action==="bot-list")return reply({rows:inbox.rows??[]});
+ if(v.action==="bot-list")return reply({rows:inbox.bot_enabled===false?[]:inbox.rows??[]});
+ if(inbox.bot_enabled===false){
+  if(v.action==="bot-context")return reply({state:null,revision:0,previous:true});
+  if(v.action==="bot-save")return reply({saved:false});
+ }
  if(v.action==="bot-context"||v.action==="bot-save"){
   if(!chatId(v.chatId)||String(v.chatId).endsWith("@g.us"))return reply({error:"Invalid bot chat"},400);
   const key={...scope,chat_id:v.chatId};
@@ -85,6 +89,7 @@ export async function POST(req:Request){
    const excludedKinds=PRIVATE_INTERNAL_KINDS_FILTER;
    const {data:incoming,error:ie}=await db.from("private_wa_messages").select("sent_at").match(key).eq("message_id",v.messageId).maybeSingle();
    if(ie||!incoming)return reply({error:"Incoming message lookup failed"},500);
+   if(inbox.bot_resume_after&&Date.parse(incoming.sent_at)<=Date.parse(inbox.bot_resume_after))return reply({...current,previous:true});
    const {data:old,error:oe}=await db.from("private_wa_messages").select("message_id").match(key).neq("message_id",v.messageId).not("kind","in",excludedKinds).or("from_me.eq.true,sent_at.lt."+incoming.sent_at).limit(1);
    if(oe)return reply({error:"History lookup failed"},500);
    if(old?.length)return reply({...current,previous:true});
@@ -109,16 +114,16 @@ export async function POST(req:Request){
   if(!Number.isInteger(v.revision)||v.revision<0||!state||typeof state!=="object"||Array.isArray(state)||!["active","completed","timeout","manual","error"].includes(state.status)||JSON.stringify(state).length>100000)return reply({error:"Invalid bot state"},400);
   if(row.archived&&state.status==="active")return reply({saved:false});
   if(row.bot_state&&row.bot_state.status!=="active"&&row.bot_state.status!==state.status)return reply({saved:false});
-  const {data:updated,error:ue}=await db.from("private_wa_chats").update({bot_state:state,bot_revision:v.revision+1}).match(key).eq("bot_revision",v.revision).select("bot_revision").maybeSingle();
+  const {data:revision,error:ue}=await db.rpc("valle_private_bot_save_v1",{p_account:v.accountId,p_user:v.userId,p_inbox:v.inboxId,p_number:v.linkedNumber,p_chat:v.chatId,p_rev:v.revision,p_state:state});
   if(ue)return reply({error:"Bot save failed"},500);
-  if(!updated)return reply({saved:false});
+  if(typeof revision!=="number")return reply({saved:false});
   if((state.status==="completed"||state.status==="timeout"||state.status==="error")&&row.bot_state?.status==="active"){
    const title=state.status==="completed"?"Cliente precalificado en tu WhatsApp privado":"Cliente privado pendiente de atención";
    const body=[str(state.vars?.nombre,100)||row.phone||"Nuevo cliente",str(state.vars?.vehiculo,150)||[str(state.vars?.tipo_vehiculo,100),str(state.vars?.marca,100),str(state.vars?.modelo,100)].filter(Boolean).join(' '),state.vars?.cuota?"Cuota: "+str(state.vars.cuota,100):""].filter(Boolean).join(" · ");
    const {error:notice}=await db.from("notifications").insert({account_id:v.accountId,user_id:v.userId,type:"private_lead",title,body});
    if(notice)console.error("[private-wa-bot] Notification failed",notice.code);
   }
-  return reply({saved:true,revision:updated.bot_revision});
+  return reply({saved:true,revision});
  }
  return reply({error:"Invalid action"},400);
  }catch{return reply({error:"Sync failed"},500);}

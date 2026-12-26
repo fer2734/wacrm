@@ -5,7 +5,7 @@ import {supabaseAdmin} from "@/lib/flows/admin-client";
 export const dynamic="force-dynamic";
 const headers={"Cache-Control":"private, no-store, max-age=0"};
 const reply=(data:unknown,status=200)=>NextResponse.json(data,{status,headers});
-const actions=["start","pair","logout","send","new-chat","media","archive","read","sync","clear-history","delete-inbox"];
+const actions=["start","pair","logout","send","new-chat","media","archive","read","sync","clear-history","delete-inbox","set-bot"];
 const fresh=(value:unknown)=>typeof value==="string"&&Number.isFinite(Date.parse(value))&&Date.now()-Date.parse(value)<=60000&&Date.now()-Date.parse(value)>=-5000;
 // This is only called after the authenticated owner/account/inbox check below.
 async function monitoredStatus(inboxId:string,phone:string|null){
@@ -29,6 +29,12 @@ async function proxy(action:string,body:Record<string,unknown>={}){
  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(inboxId))return reply({error:"Seleccioná una bandeja privada."},400);
  const {data:inbox,error:ie}=await ctx.supabase.from("private_wa_inboxes").select("id,linked_number").eq("id",inboxId).eq("account_id",ctx.accountId).eq("user_id",ctx.userId).maybeSingle();
  if(ie||!inbox)return reply({error:"Bandeja no disponible."},403);
+ if(action==="set-bot"){
+  if(typeof body.enabled!=="boolean")return reply({error:"Indicá si el bot debe estar activo."},400);
+  const {data,error}=await supabaseAdmin().rpc("valle_private_bot_toggle_v1",{p_account:ctx.accountId,p_user:ctx.userId,p_inbox:inboxId,p_enabled:body.enabled});
+  if(error||!data||data.enabled!==body.enabled)return reply({error:"No se pudo guardar el estado del bot."},error?503:409);
+  return reply({enabled:data.enabled});
+ }
  if(action==="clear-history"||action==="delete-inbox"){
   if(body.confirmed!==true||body.expectedLinkedNumber!==inbox.linked_number)return reply({error:"Confirmá la bandeja y el historial que querés eliminar."},409);
   if(action==="delete-inbox"){
@@ -100,5 +106,6 @@ export async function POST(req:Request){try{
  const raw=await req.text();if(raw.length>23_000_000)return reply({error:"Archivo demasiado grande"},413);
  const body=JSON.parse(raw) as Record<string,unknown>;const action=String(body.action);
  if(!actions.includes(action))return reply({error:"Acción inválida"},400);
+ if(action==="set-bot"&&(req.headers.get("sec-fetch-site")==="cross-site"||!req.headers.get("content-type")?.startsWith("application/json")))return reply({error:"Solicitud inválida."},400);
  return await proxy(action,body);
 }catch(e){return toErrorResponse(e);}}

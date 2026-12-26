@@ -48,3 +48,22 @@ it("fails closed on unauthorized atomic writes",async()=>{
  expect((await POST(batchRequest())).status).toBe(403);
  expect(mock.rpc).toHaveBeenCalledTimes(1);
 });
+
+function signedBotRequest(action:string){
+ const id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const raw=JSON.stringify({action,accountId:id,userId:id,inboxId:id,linkedNumber:"12345678",chatId:"12345678@c.us",messageId:"m",revision:0,state:{status:"active"}});
+ return new Request("https://example.org",{method:"POST",body:raw,headers:{"x-valle-signature":createHmac("sha256",mock.key).update(raw).digest("hex")}});
+}
+it("disabled inbox suppresses new bot contexts, pending timer rows and state saves",async()=>{
+ for(const [action,expected] of [["bot-list",{rows:[]}],["bot-context",{state:null,revision:0,previous:true}],["bot-save",{saved:false}]] as const){
+  mock.rpc.mockClear().mockResolvedValueOnce({data:{linked_number:"12345678",bot_enabled:false,rows:[{chat_id:"12345678@c.us"}]}});
+  const response=await POST(signedBotRequest(action));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(expected);
+  expect(mock.rpc).toHaveBeenCalledTimes(1);
+ }
+});
+it("another enabled inbox still receives its own pending timer rows",async()=>{
+ mock.rpc.mockClear().mockResolvedValueOnce({data:{linked_number:"12345678",bot_enabled:true,rows:[{chat_id:"12345678@c.us"}]}});
+ expect(await (await POST(signedBotRequest("bot-list"))).json()).toEqual({rows:[{chat_id:"12345678@c.us"}]});
+});
