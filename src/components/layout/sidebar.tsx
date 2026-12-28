@@ -30,6 +30,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { AccountRole } from "@/lib/auth/roles";
+import { canManageSalesDistribution } from "@/lib/auth/sales-distribution";
 
 // Per-role chip metadata used in the sidebar's account strip + the
 // Members tab roster. Keeping this near both consumers in a single
@@ -96,6 +97,7 @@ const navItems: NavItem[] = [
   { href: "/agenda", labelKey: "agenda", icon: CalendarDays },
   { href: "/dashboard", labelKey: "dashboard", icon: LayoutDashboard },
   { href: "/inbox", labelKey: "inbox", icon: MessageSquare },
+  { href: "/distribucion", labelKey: "salesDistribution", icon: UsersRound },
   { href: "/chat-interno", labelKey: "internalChat", icon: UsersRound },
   { href: "/seguimiento", labelKey: "seguimiento", icon: Table2 },
   { href: "/private-whatsapp", labelKey: "privateWhatsapp", icon: Smartphone },
@@ -124,7 +126,7 @@ import { useTranslations } from "next-intl";
 export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarProps) {
   const t = useTranslations("Sidebar");
   const pathname = usePathname();
-  const { profile, profileLoading, account, accountRole, user, signOut } = useAuth();
+  const { profile, profileLoading, account, accountRole, accountId, user, signOut } = useAuth();
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   // Only surface the account-name strip when it actually carries
@@ -217,7 +219,7 @@ export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarPr
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {navItems.filter(item => item.href!=="/private-whatsapp"||accountRole==="agent").filter((item) => item.href === "/dashboard" ? (accountRole==="owner"||accountRole==="admin"||(user?.id==="4e19cc62-ab46-449c-9235-4279c7c0d7b9"||user?.id==="b64db5cb-ee07-41f0-89ca-6bd9e381bfb8")) : accountRole !== "agent" ||
+            {navItems.filter(item => item.href!=="/private-whatsapp"||accountRole==="agent").filter((item) => item.href === "/distribucion" ? canManageSalesDistribution(accountRole,accountId,user?.id) : item.href === "/dashboard" ? (accountRole==="owner"||accountRole==="admin"||(user?.id==="4e19cc62-ab46-449c-9235-4279c7c0d7b9"||user?.id==="b64db5cb-ee07-41f0-89ca-6bd9e381bfb8")) : accountRole !== "agent" ||
               [ "/chat-interno", "/inbox", "/seguimiento", "/private-whatsapp", "/contacts", "/notifications", "/pipelines", "/agenda"].includes(item.href)).map((item) => {
               const isActive =
                 pathname === item.href ||
@@ -246,7 +248,7 @@ export function Sidebar({ open = false, onClose, desktopOpen = true }: SidebarPr
                     )}
                   >
                     <item.icon className="h-4 w-4" />
-                    <span className="flex-1">{item.href === "/pipelines" && accountRole === "agent" ? t("myPipeline") : (item.href === "/dashboard" ? "Panel comercial" : item.href === "/chat-interno" ? "Chat interno" : item.href === "/private-whatsapp" ? "Mi WhatsApp privado" : item.href === "/seguimiento" ? "Seguimiento comercial" : t(item.labelKey as string))}</span>
+                    <span className="flex-1">{item.href === "/pipelines" && accountRole === "agent" ? t("myPipeline") : (item.href === "/distribucion" ? "Distribución de clientes" : item.href === "/dashboard" ? "Panel comercial" : item.href === "/chat-interno" ? "Chat interno" : item.href === "/private-whatsapp" ? "Mi WhatsApp privado" : item.href === "/seguimiento" ? "Seguimiento comercial" : t(item.labelKey as string))}</span>
                     {item.beta && (
                       <span
                         aria-label={t("beta")}
