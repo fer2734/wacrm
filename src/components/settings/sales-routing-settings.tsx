@@ -112,9 +112,9 @@ export function SalesRoutingSettings(){
 
   return <section className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-2">
-      <div aria-label="Tipo de distribución" className="flex min-w-0 flex-wrap gap-1">
+      <div role="group" aria-label="Tipo de distribución" className="grid w-full min-w-0 grid-cols-1 gap-2 min-[500px]:grid-cols-2 sm:w-auto">
         {([{id:"general",label:"Distribución general"},{id:"publication",label:"Distribución por publicación"}] as const).map(item=>
-          <button key={item.id} type="button" aria-pressed={tab===item.id} onClick={()=>setTab(item.id)} className={"rounded-lg px-3 py-2 text-sm font-medium "+(tab===item.id?"bg-primary text-primary-foreground":"text-muted-foreground hover:bg-muted")}>{item.label}</button>)}
+          <button key={item.id} type="button" aria-pressed={tab===item.id} onClick={()=>setTab(item.id)} className={"min-h-[44px] w-full rounded-lg border-2 px-3 py-2 text-center text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary "+(tab===item.id?"border-primary bg-primary text-primary-foreground":"border-primary/70 bg-primary/5 text-primary hover:bg-primary/10")}>{item.label}</button>)}
       </div>
       <button type="button" aria-label="Actualizar distribución" disabled={!!busy} onClick={()=>{setFailed(false);setRetry(n=>n+1);}} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs hover:bg-muted disabled:opacity-50"><RefreshCw className="size-3.5"/>Actualizar</button>
     </div>
