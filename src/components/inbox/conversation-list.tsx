@@ -10,7 +10,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { fetchCountedPages } from "@/lib/supabase/paged-query";
 import { matchesSalesFilters } from "@/lib/inbox/sales-filters";
@@ -22,7 +22,6 @@ import {
 import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
 import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
-import {messagePreview} from "@/lib/whatsapp-display";
 import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS} from "@/components/inbox/chat-list-content";
 import {useListAgenda} from "@/lib/agenda/use-list-agenda";
 import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
@@ -221,7 +220,6 @@ export function ConversationList({
   // Sales stages are persisted on the opportunity (deals.stage_id), not
   // on a device. Fetch them in bulk so every visible chat has one label.
   const [salesStages, setSalesStages] = useState<Record<string, SalesStageLabel>>({});
-  const seededStages=useRef("");
   const conversationIdsKey = useMemo(
     () => conversations.map((conversation) => conversation.id).sort().join(","),
     [conversations]
@@ -235,7 +233,7 @@ export function ConversationList({
     let cancelled = false;
     let request = 0;
     let pending = false;
-    let rerun = false;
+    let rerun = false, urgentRerun = false;
     let debounce: ReturnType<typeof setTimeout> | undefined;
     let failures=0,lastStarted=0;
 
@@ -265,7 +263,17 @@ export function ConversationList({
           const stage = stagesById.get(deal.stage_id);
           if (stage) next[deal.conversation_id] = {...stage,reviewedAt:deal.stage_reviewed_at};
         }
-        setSalesStages(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
+        // Preserve unchanged row props: only the conversations whose stage
+        // actually changed need to redraw after a registration or refresh.
+        setSalesStages(previous => {
+          let changed=Object.keys(previous).length!==Object.keys(next).length;
+          for(const [id,stage] of Object.entries(next)){
+            const old=previous[id];
+            if(old&&old.id===stage.id&&old.name===stage.name&&old.color===stage.color&&old.reviewedAt===stage.reviewedAt)next[id]=old;
+            else changed=true;
+          }
+          return changed?next:previous;
+        });
         setStageOptions(previous => JSON.stringify(previous) === JSON.stringify(stages) ? previous : stages);
         setStageReady(true);
         setStageError(false);failures=0;
@@ -275,19 +283,23 @@ export function ConversationList({
         setStageError(true);failures++;
       } finally {
         pending = false;
-        if (rerun && !cancelled) { rerun = false; refresh(); }
+        if (rerun && !cancelled) { const urgent=urgentRerun;rerun=false;urgentRerun=false;refresh(urgent); }
       }
     };
 
-    const refresh = () => {
+    const refresh = (urgent=false) => {
       if (cancelled || document.visibilityState !== "visible") return;
+      if(pending){rerun=true;urgentRerun ||= urgent;return;}
+      if (debounce && !urgent) return;
       if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(() => { setNow(Date.now()); void refreshSalesStages(); }, Math.max(900, 5000-(Date.now()-lastStarted),failures?Math.min(60000,2000*2**Math.min(5,failures)):0));
+      debounce = setTimeout(() => { debounce=undefined;void refreshSalesStages(); }, Math.max(urgent?100:500, urgent?0:5000-(Date.now()-lastStarted),failures?Math.min(60000,2000*2**Math.min(5,failures)):0));
     };
-    if(seededStages.current!==accountId+":"+user.id+":"+conversationIdsKey)refresh();
-    // The active conversation stage dispatches this event after a save.
-    window.addEventListener("wacrm:sales-stage-changed", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    refresh();
+    // Local saves are already committed; present their updated stage promptly.
+    const localChange=()=>refresh(true);
+    const onVisibility=()=>refresh();
+    window.addEventListener("wacrm:sales-stage-changed", localChange);
+    document.addEventListener("visibilitychange", onVisibility);
     // Deals/history already emit authorized private broadcast invalidations.
     // A second Postgres Changes subscription and frequent full scans are unnecessary.
     const changed=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","deals","contact_stage_history","pipeline_stages"].includes(t))refresh();};
@@ -298,8 +310,8 @@ export function ConversationList({
       controller.abort();
       if (debounce) clearTimeout(debounce);
       window.clearInterval(timer);
-      window.removeEventListener("wacrm:sales-stage-changed", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("wacrm:sales-stage-changed", localChange);
+      document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("wacrm:cache-change",changed);
     };
   }, [conversationIdsKey,accountId,accountRole,user?.id,paused]);
@@ -467,12 +479,10 @@ export function ConversationList({
     []
   );
 
-  const handleSelect = useCallback(
-    (conv: Conversation) => {
-      onSelect(conv);
-    },
-    [onSelect]
-  );
+  const selectRef=useRef(onSelect);
+  useEffect(()=>{selectRef.current=onSelect;},[onSelect]);
+  const handleSelect=useCallback((conv:Conversation)=>selectRef.current(conv),[]);
+  const unknownName=t("unknown");
 
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
@@ -679,7 +689,7 @@ export function ConversationList({
                 onSelect={handleSelect}
                 onLongPress={setMenuConversation}
                 isArchived={archivedIds.has(conv.id)}
-                t={t}
+                alias={conv.contact?.id?aliases[conv.contact.id]:undefined} unknownName={unknownName} now={now}
               />
             ))}
           </div>
@@ -720,10 +730,12 @@ interface ConversationItemProps {
   onSelect: (conversation: Conversation) => void;
   onLongPress: (conversation: Conversation) => void;
   isArchived: boolean;
-  t: ReturnType<typeof useTranslations>;
+  alias?:string;
+  unknownName:string;
+  now:number;
 }
 
-function ConversationItem({month,
+const ConversationItem=memo(function ConversationItem({month,
   conversation,
   salesStage,
   agendaAt,
@@ -732,11 +744,10 @@ function ConversationItem({month,
   onSelect,
   onLongPress,
   isArchived,
-  t,
+  alias,unknownName,now,
 }: ConversationItemProps) {
-  const {aliases}=useContactAliases();
   const contact = conversation.contact;
-  const displayName = displayPhone((contact?.id && aliases[contact.id]) || contact?.name || contact?.phone) || t("unknown");
+  const displayName = displayPhone(alias || contact?.name || contact?.phone) || unknownName;
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consumedRef = useRef(false);
@@ -772,7 +783,7 @@ function ConversationItem({month,
         isActive && "crm-inbox-selected"
       )}
     >
-      <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} preview={messagePreview(conversation.last_message_text ?? null)||t("noMessagesYet")} unread={conversation.unread_count}
+      <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} unread={conversation.unread_count} now={now}
         stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={agendaAt}
         nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
         <ChatListStage name={salesStage?.name??"Sin estado"}/><MonthTag m={month} s={salesStage?.name}/>
@@ -781,7 +792,7 @@ function ConversationItem({month,
       </ChatListContent>
     </div>
   );
-}
+});
 
 function stampMillis(value?:string|null){const n=value?Date.parse(value):0;return Number.isFinite(n)?n:0;}
 function activityMillis(c:Conversation){return Math.max(stampMillis(c.assigned_at),stampMillis(c.last_message_at),stampMillis(c.created_at));}

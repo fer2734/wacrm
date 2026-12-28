@@ -41,3 +41,37 @@ it("shares concurrent summary reads but revalidates subsequent requests",async()
  const options={...init,method:"POST",body:"{}"};await Promise.all([navigationFetch(summary,options),navigationFetch(summary,options)]);
  expect(fetcher).toHaveBeenCalledTimes(1);await navigationFetch(summary,options);expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it("does not discard unrelated cached chats when opening call history",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const convo="https://example.test/rest/v1/conversations";
+ await navigationFetch(convo,init);
+ await navigationFetch("https://example.test/rest/v1/rpc/valle_call_history",{...init,method:"POST",body:"{}"});
+ await navigationFetch(convo,init);
+ expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("revalidates deals instead of reloading unrelated inboxes after a call or stage change",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const convo="https://example.test/rest/v1/conversations",deals="https://example.test/rest/v1/deals";
+ await navigationFetch(convo,init);await navigationFetch(url,init);await navigationFetch(deals,init);
+ await navigationFetch("https://example.test/rest/v1/rpc/valle_sales_event",{...init,method:"POST",body:JSON.stringify({p_action:"attempt",p_key:"c:contact"})});
+ await navigationFetch(convo,init);await navigationFetch(url,init);await navigationFetch(deals,init);
+ expect(fetcher).toHaveBeenCalledTimes(5);
+ await navigationFetch("https://example.test/rest/v1/rpc/set_conversation_stage",{...init,method:"POST",body:"{}"});
+ await navigationFetch(convo,init);await navigationFetch(deals,init);
+ expect(fetcher).toHaveBeenCalledTimes(7);
+});
+it("refreshes the private inbox but keeps the general inbox cached after a private call",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const convo="https://example.test/rest/v1/conversations";
+ await navigationFetch(convo,init);await navigationFetch(url,init);
+ await navigationFetch("https://example.test/rest/v1/rpc/valle_sales_event",{...init,method:"POST",body:JSON.stringify({p_action:"attempt",p_key:"p:5491234567890:chat@c.us"})});
+ await navigationFetch(convo,init);await navigationFetch(url,init);
+ expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it("does not invalidate lists when reading expected-month history",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ await navigationFetch(url,init);
+ await navigationFetch("https://example.test/rest/v1/rpc/valle_sales_event",{...init,method:"POST",body:JSON.stringify({p_action:"history",p_key:"p:5491234567890:chat@c.us"})});
+ await navigationFetch(url,init);expect(fetcher).toHaveBeenCalledTimes(2);
+});

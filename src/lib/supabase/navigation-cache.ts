@@ -29,7 +29,25 @@ const reads:Record<string,string[]> = {
  rpc_get_conversation_intake_summary:["flow_runs","conversations"],
 };
 // Read-only RPCs must never clear the cache or consume the reserved write lane.
-const nonMutatingRpc=new Set(["valle_matrix","valle_private_first","valle_agenda_target","search_conversation_bot_summary","internal_chat_unread","can_transfer_own_crm","valle_supervisor_chat_detail","private_wa_chat_cache_versions","private_wa_message_cache_versions","inbox_list_delta","touch_presence","claim_my_agenda_notifications"]);
+const nonMutatingRpc=new Set(["valle_call_history","filter_contacts_by_tags","valle_matrix","valle_private_first","valle_agenda_target","search_conversation_bot_summary","internal_chat_unread","can_transfer_own_crm","valle_supervisor_chat_detail","private_wa_chat_cache_versions","private_wa_message_cache_versions","inbox_list_delta","touch_presence","claim_my_agenda_notifications"]);
+// These small RPCs have verified, bounded write sets. Unknown RPCs retain
+// the conservative full-invalidation behavior.
+type MutationScope={tables:string[];privateChat?:{linkedNumber:string;chatId:string}};
+function salesEventArgs(resource:string,body:BodyInit|null|undefined):{p_action?:string;p_key?:string}|null{
+ if(resource!=="rpc_valle_sales_event"||typeof body!=="string")return null;
+ try{const args=JSON.parse(body);return args&&typeof args==="object"&&!Array.isArray(args)?args:null;}catch{return null;}
+}
+function mutationScope(resource:string,event:ReturnType<typeof salesEventArgs>):MutationScope|null{
+ if(resource==="rpc_set_conversation_stage")return {tables:["deals","contact_stage_history"]};
+ if(resource!=="rpc_valle_sales_event"||!event)return null;
+ if(event.p_action==="month")return {tables:["valle_sales_events"]};
+ if(event.p_action==="attempt"&&typeof event.p_key==="string"){
+  if(event.p_key.startsWith("c:"))return {tables:["deals","valle_sales_events"]};
+  const match=/^p:(\d+):(.+)$/.exec(event.p_key);
+  if(match)return {tables:["private_wa_chats","valle_sales_events"],privateChat:{linkedNumber:match[1],chatId:match[2]}};
+ }
+ return null;
+}
 type Saved={body:ArrayBuffer;status:number;statusText:string;headers:[string,string][];expires:number;resource:string};
 type Pending={promise:Promise<Saved>;resource:string};
 const gate=createRequestGate();
@@ -64,7 +82,9 @@ async function fetchNavigation(input:RequestInfo|URL,init:RequestInit|undefined,
  if(!base||url.origin!==new URL(base).origin||!url.pathname.startsWith("/rest/v1/"))return fetch(input,init);
  const method=(init?.method??"GET").toUpperCase(),path=url.pathname.slice("/rest/v1/".length);
  const rpc=path.startsWith("rpc/"),resource=rpc?"rpc_"+path.slice(4):path;
- const reading=method==="GET"||method==="HEAD"||(rpc&&(!!reads[resource]||nonMutatingRpc.has(path.slice(4))));
+ const event=salesEventArgs(resource,init?.body);
+ const readOnlyRpc=rpc&&(!!reads[resource]||nonMutatingRpc.has(path.slice(4))||event?.p_action==="history");
+ const reading=method==="GET"||method==="HEAD"||readOnlyRpc;
  const background=["rpc_touch_presence","rpc_claim_my_agenda_notifications","rpc_internal_chat_unread","rpc_valle_contact_activity_v2"].includes(resource);
  const foreground=reading&&["messages","private_wa_messages","rpc_inbox_message_delta","conversations","private_wa_chats","conversation_archives"].includes(resource);
  const lane:Lane=background?"background":foreground?"foreground":reading?"interactive":"write";
@@ -82,17 +102,29 @@ async function fetchNavigation(input:RequestInfo|URL,init:RequestInit|undefined,
  if(init?.signal&&method==="GET"&&["conversations","conversation_archives"].includes(resource))return send({...init,cache:"no-store"});
  const allowed=!!reads[resource]&&(method==="GET"||(method==="POST"&&rpc&&typeof init?.body==="string"));
  if(!allowed){
-  const mutates=method!=="GET"&&method!=="HEAD"&&!(rpc&&(nonMutatingRpc.has(path.slice(4))||reads[resource]));
+  const mutates=method!=="GET"&&method!=="HEAD"&&!readOnlyRpc;
   // An exact primary-key mutation only dirties that row. The shared-list
   // delta loader rechecks it under RLS instead of reloading the entire list.
   // Never use this shortcut for an RPC, insert, broad filter or unknown ID.
   const idFilter=url.searchParams.getAll("id");
   const rowId=(method==="PATCH"||method==="DELETE")&&!rpc&&idFilter.length===1&&/^eq\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idFilter[0])?idFilter[0].slice(3):null;
   const rowTable=path==="conversations"?"conversation_row":path==="advisor_tasks"?"agenda_row":null;
-  const mark=()=>{if(rowId&&rowTable)markSharedChange({table:rowTable,rowId});else markSharedMutation(rpc?"*":path);};
-  if(mutates){mark();invalidateNavigationCache(rpc?"*":path);}
+  const bounded=rpc?mutationScope(resource,event):null;
+  const mark=()=>{
+   if(bounded){
+    for(const table of bounded.tables){
+     if(table==="private_wa_chats"&&bounded.privateChat)markSharedChange({table,...bounded.privateChat});
+     else markSharedMutation(table);
+     invalidateNavigationCache(table);
+    }
+   }else{
+    if(rowId&&rowTable)markSharedChange({table:rowTable,rowId});else markSharedMutation(rpc?"*":path);
+    invalidateNavigationCache(rpc?"*":path);
+   }
+  };
+  if(mutates)mark();
   const result=await send(init);
-  if(mutates&&result.ok){if(rowId&&rowTable)mark();invalidateNavigationCache(rpc?"*":path);}
+  if(mutates&&result.ok)mark();
   return result;
  }
  if(!scope||!live||document.visibilityState!=="visible")return send(init);

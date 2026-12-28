@@ -30,3 +30,14 @@ export function nextInboxScrollAnchor(
   }
   return null;
 }
+
+/** Chat rows are laid out vertically; locate the first visible one without
+ * measuring every row above it on each background reorder. */
+export function firstVisibleRowIndex(count:number, bottomIsVisible:(index:number)=>boolean):number {
+  let low=0,high=count;
+  while(low<high){
+    const mid=low+Math.floor((high-low)/2);
+    if(bottomIsVisible(mid))high=mid;else low=mid+1;
+  }
+  return low<count?low:-1;
+}

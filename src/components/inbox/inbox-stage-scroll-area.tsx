@@ -2,7 +2,7 @@
 
 import { Component, createRef, type ReactNode } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { nextInboxScrollAnchor, type InboxScrollAnchor } from "@/lib/inbox/inbox-scroll-anchor";
+import { firstVisibleRowIndex, nextInboxScrollAnchor, type InboxScrollAnchor } from "@/lib/inbox/inbox-scroll-anchor";
 
 type Props = {
   ids: readonly string[];
@@ -39,7 +39,8 @@ export class InboxStageScrollArea extends Component<Props, object, Snapshot | nu
 
     const top = viewport.getBoundingClientRect().top;
     const rows = Array.from(viewport.querySelectorAll<HTMLElement>(rowSelector));
-    const first = rows.find(row => row.getBoundingClientRect().bottom > top);
+    const firstIndex=firstVisibleRowIndex(rows.length,i=>rows[i].getBoundingClientRect().bottom>top);
+    const first=firstIndex>=0?rows[firstIndex]:undefined;
     const firstId = first?.dataset.inboxConversationId;
     const moved = activeId && activeId === previous.activeId &&
       activeStageAt !== previous.activeStageAt &&

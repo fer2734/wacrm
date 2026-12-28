@@ -16,7 +16,7 @@ export function useListAgenda(accountId?:string|null,userId?:string|null,team=fa
     for(const task of data||[]){if(task.contact_id){const key=task.user_id+":"+task.contact_id;if(!next.assignedContacts[key])next.assignedContacts[key]=task.starts_at;if(task.user_id===userId&&!next.contacts[task.contact_id])next.contacts[task.contact_id]=task.starts_at;}else if(task.user_id===userId){const phone=agendaPhone(task.client_phone);if(phone&&!next.phones[phone])next.phones[phone]=task.starts_at;}}
     if(!data||data.length<500)break;
    }
-   if(live)setSnapshot({identity,data:next});
+   if(live)setSnapshot(previous=>previous.identity===identity&&JSON.stringify(previous.data)===JSON.stringify(next)?previous:{identity,data:next});
   }catch{}finally{running=false;if(rerun&&live){rerun=false;void refresh();}}};
   void refresh();const timer=setInterval(refresh,60000);window.addEventListener("wacrm-agenda-changed",refresh);window.addEventListener("focus",refresh);
   const change=(event:Event)=>{const t=(event as CustomEvent).detail?.table;if(["*","agenda_row","advisor_tasks"].includes(t))void refresh();};window.addEventListener("wacrm:cache-change",change);

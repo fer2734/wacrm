@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextInboxScrollAnchor } from "./inbox-scroll-anchor";
+import { firstVisibleRowIndex, nextInboxScrollAnchor } from "./inbox-scroll-anchor";
 
 describe("stage-ordered inbox scrolling", () => {
   const before = ["a", "b", "c", "d", "e"];
@@ -26,4 +26,17 @@ describe("stage-ordered inbox scrolling", () => {
   it("returns no anchor if the list no longer contains any other contact", () => {
     expect(nextInboxScrollAnchor(["c"], ["c"], "c", 0, "c")).toBeNull();
   });
+});
+
+describe("first visible row search",()=>{
+ it("finds an off-screen boundary in fewer than 12 measurements for 1000 rows",()=>{
+  let reads=0;
+  expect(firstVisibleRowIndex(1000,i=>{reads++;return i>=730;})).toBe(730);
+  expect(reads).toBeLessThan(12);
+ });
+ it("handles top, empty and all-offscreen lists",()=>{
+  expect(firstVisibleRowIndex(10,()=>true)).toBe(0);
+  expect(firstVisibleRowIndex(0,()=>true)).toBe(-1);
+  expect(firstVisibleRowIndex(10,()=>false)).toBe(-1);
+ });
 });

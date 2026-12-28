@@ -1,5 +1,6 @@
 "use client";
-import {useEffect,useState} from "react";
+import {useCallback,useEffect,useState} from "react";
+import {useSharedResource} from "@/hooks/use-shared-resource";
 import {History,PhoneCall,Copy,Check} from "lucide-react";
 import {toast} from "sonner";
 import {useAuth} from "@/hooks/use-auth";
@@ -15,18 +16,19 @@ export function months(now=new Date()){
 export function monthName(m:string){return m?["ENE","FEB","MAR","ABR","MAY","JUN","JUL","AGO","SEP","OCT","NOV","DIC"][Number(m.slice(5))-1]+" "+m.slice(0,4):"Sin definir"}
 export function matchesMonth(filter:string,m?:string){return !filter||filter==="all"||(filter==="none"?!m:filter===m)}
 type MapM=Record<string,string>;
+const emptyMonths:MapM={};
 export function useMonths(){
- const {accountId,user}=useAuth();
- const [values,set]=useState<MapM>({});
- useEffect(()=>{
-  if(!accountId||!user)return;
-  let live=true,version=0;
-  const refresh=async()=>{const v=++version;const {data,error}=await createClient().rpc("valle_months",{p_account:accountId});if(live&&v===version&&!error)set(data||{})};
-  const change=(e:Event)=>{const {key,m}= (e as CustomEvent).detail;version++;set(o=>({...o,[key]:m}))};
-  void refresh();const id=setInterval(()=>{if(!document.hidden)void refresh()},90000);window.addEventListener("focus",refresh);window.addEventListener("valle-month",change);
-  return()=>{live=false;clearInterval(id);window.removeEventListener("focus",refresh);window.removeEventListener("valle-month",change)}
- },[accountId,user?.id]);
- return values;
+ const {accountId,user,accountRole}=useAuth();
+ const identity=accountId&&user?.id&&accountRole?JSON.stringify(["sales-months",accountId,user.id,accountRole]):"";
+ const load=useCallback(async(signal:AbortSignal)=>{
+  if(!accountId)return emptyMonths;
+  const {data,error}=await createClient().rpc("valle_months",{p_account:accountId}).abortSignal(signal);
+  if(error)throw error;return (data||{}) as MapM;
+ },[accountId]);
+ // The list and every opened chat now subscribe to the same account-scoped
+ // month snapshot rather than fetching the entire month catalog per chat.
+ const result=useSharedResource({key:identity,load,events:["focus","valle-month"],tables:["valle_sales_events","conversations","private_wa_inboxes"],interval:90000});
+ return result.data??emptyMonths;
 }
 export function MonthFilter({value,change,values}:{value:string;change:(s:string)=>void;values:MapM}){
  return <select className="h-7 min-w-0 rounded border bg-background px-1 text-[11px]" aria-label="Filtrar por mes de ingreso" title="Mes de ingreso" value={value} onChange={e=>change(e.target.value)}><option value="all">Todo mes</option><option value="none">Sin mes</option>{Array.from(new Set([...months(),...Object.values(values).filter(Boolean)])).sort().map(m=><option key={m} value={m}>{monthName(m)}</option>)}</select>
