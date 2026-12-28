@@ -136,12 +136,13 @@ function InboxPageInner() {
   }, [clearThread]);
   useEffect(() => {
     if (activeConversation) { activeIdRef.current = activeConversation.id; return; }
+    if (desktop) return;
     const frame = requestAnimationFrame(() => {
-      const viewport = listPaneRef.current?.querySelector<HTMLElement>("[data-radix-scroll-area-viewport]");
+      const viewport = listPaneRef.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
       if (viewport) viewport.scrollTop = listScrollRef.current;
     });
     return () => cancelAnimationFrame(frame);
-  }, [activeConversation]);
+  }, [activeConversation, desktop]);
 
   // Tracks conversations whose hydrate fetch is currently in flight. The
   // conv-INSERT and the first-message-INSERT events both call into
@@ -532,7 +533,7 @@ function InboxPageInner() {
       // when conversationId changes — so messages would stay empty until
       // the user navigated away and back. Bail out early instead.
       if (activeConversation?.id === conv.id) return;
-      const viewport = listPaneRef.current?.querySelector<HTMLElement>("[data-radix-scroll-area-viewport]");
+      const viewport = listPaneRef.current?.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
       if (!activeConversation && viewport) listScrollRef.current = viewport.scrollTop;
       activeIdRef.current = conv.id;
       setActiveConversation(conv);

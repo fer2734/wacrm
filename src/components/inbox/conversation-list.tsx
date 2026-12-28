@@ -39,7 +39,7 @@ import { ConversationStage } from "./conversation-stage";
 import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
 import { useRouter } from "next/navigation";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { InboxStageScrollArea } from "@/components/inbox/inbox-stage-scroll-area";
 
 interface ConversationListProps {
   activeConversationId: string | null;
@@ -444,6 +444,9 @@ export function ConversationList({
     return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id))).sort((a,b)=>compareDate(order,order.startsWith("stage")?salesStages[a.id]?.reviewedAt:a.first_inbound_at,order.startsWith("stage")?salesStages[b.id]?.reviewedAt:b.first_inbound_at)||activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
   }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,order,monthMap,month,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
+  const orderedIds = useMemo(() => filtered.map(conv => conv.id), [filtered]);
+  const scrollFilterKey = JSON.stringify([accountId, user?.id, stageFilter, assigneeFilter, month, showArchives, searchQuery, selectedTagIds, selectedCompany]);
+
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
       prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]
@@ -653,7 +656,8 @@ export function ConversationList({
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
       <div className="shrink-0 border-b border-border px-3 py-1.5 lg:py-0.5 text-xs font-medium text-muted-foreground">{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</div>
-      <ScrollArea className="min-h-0 flex-1">
+      <InboxStageScrollArea ids={orderedIds} order={order} filterKey={scrollFilterKey}
+        activeId={activeConversationId} activeStageAt={activeConversationId ? salesStages[activeConversationId]?.reviewedAt ?? null : null}>
         {loading || !archivesLoaded ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -680,7 +684,7 @@ export function ConversationList({
             ))}
           </div>
         )}
-      </ScrollArea>
+      </InboxStageScrollArea>
       <TaskEditor open={!!agendaContact} onOpenChange={v=>{if(!v)setAgendaContact(null)}} contact={agendaContact}/>
       <Dialog open={!!menuConversation} onOpenChange={open => {if(!open) setMenuConversation(null);}}>
         <DialogContent className="max-w-xs p-4">
@@ -753,7 +757,7 @@ function ConversationItem({month,
   const privateDerivation=!!conversation.assigned_at&&conversation.private_derivation_at===conversation.assigned_at;
 
   return (
-    <div role="button" tabIndex={0}
+    <div role="button" tabIndex={0} data-inbox-conversation-id={conversation.id}
       onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){e.preventDefault();handleClick();}}}
       onClick={handleClick}
       onPointerDown={e => {if(e.pointerType === "touch" || e.pointerType === "pen"){origin.current={x:e.clientX,y:e.clientY};startPress();}}}
