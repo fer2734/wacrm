@@ -482,7 +482,7 @@ export function ConversationList({
   const selectRef=useRef(onSelect);
   useEffect(()=>{selectRef.current=onSelect;},[onSelect]);
   const handleSelect=useCallback((conv:Conversation)=>selectRef.current(conv),[]);
-  const unknownName=t("unknown");
+  const unknownName=t("unknown"),unassignedLabel=t("filterUnassigned");
 
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
@@ -689,7 +689,7 @@ export function ConversationList({
                 onSelect={handleSelect}
                 onLongPress={setMenuConversation}
                 isArchived={archivedIds.has(conv.id)}
-                alias={conv.contact?.id?aliases[conv.contact.id]:undefined} unknownName={unknownName} now={now}
+                alias={conv.contact?.id?aliases[conv.contact.id]:undefined} unknownName={unknownName} unassignedLabel={unassignedLabel} now={now}
               />
             ))}
           </div>
@@ -732,6 +732,7 @@ interface ConversationItemProps {
   isArchived: boolean;
   alias?:string;
   unknownName:string;
+  unassignedLabel:string;
   now:number;
 }
 
@@ -744,7 +745,7 @@ const ConversationItem=memo(function ConversationItem({month,
   onSelect,
   onLongPress,
   isArchived,
-  alias,unknownName,now,
+  alias,unknownName,unassignedLabel,now,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = displayPhone(alias || contact?.name || contact?.phone) || unknownName;
@@ -788,7 +789,7 @@ const ConversationItem=memo(function ConversationItem({month,
         nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
         <ChatListStage name={salesStage?.name??"Sin estado"}/><MonthTag m={month} s={salesStage?.name}/>
         {assigneeName&&<span className="max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] font-medium" title={assigneeName}>{assigneeName}</span>}
-        {!assigneeName&&!conversation.assigned_agent_id&&conversation.status!=="closed"&&<span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">{t("filterUnassigned")}</span>}
+        {!assigneeName&&!conversation.assigned_agent_id&&conversation.status!=="closed"&&<span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">{unassignedLabel}</span>}
       </ChatListContent>
     </div>
   );
