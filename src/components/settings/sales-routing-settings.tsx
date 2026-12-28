@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { Check, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { safeReferralUrl } from "@/lib/whatsapp/ad-referral";
 
@@ -24,6 +24,29 @@ function AdvisorSwitch({name,enabled,busy,disabled,onToggle}:{name:string;enable
       </button>
     </div>
   </div>;
+}
+
+/** Full-width selection control, with both color and text indicating state.
+ * The existing general routing switch is intentionally left unchanged. */
+function PublicationAdvisorButton({name,enabled,busy,disabled,onToggle}:{name:string;enabled:boolean;busy?:boolean;disabled?:boolean;onToggle:()=>void}){
+  return (
+    <button type="button" role="switch" aria-checked={enabled} aria-busy={!!busy}
+      aria-label={"Recibir mensajes de esta publicación: "+name} disabled={disabled} onClick={onToggle}
+      className={"flex min-h-16 w-full items-center gap-3 rounded-xl border-2 px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-65 "+(enabled
+        ?"border-emerald-500 bg-emerald-50 text-emerald-950 hover:bg-emerald-100 dark:border-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-100 dark:hover:bg-emerald-950/60"
+        :"border-border bg-muted/35 text-foreground hover:border-muted-foreground/60 hover:bg-muted")}>
+      <span aria-hidden="true" className={"flex size-8 shrink-0 items-center justify-center rounded-full border-2 "+(enabled?"border-emerald-600 bg-emerald-600 text-white":"border-muted-foreground/40 bg-card text-muted-foreground")}>
+        {busy?<LoaderCircle className="size-4 animate-spin"/>:enabled?<Check className="size-5"/>:<span className="h-0.5 w-3 rounded-full bg-current"/>}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words text-sm font-semibold leading-tight">{name}</span>
+        <span className={"mt-1 block text-xs font-medium "+(enabled?"text-emerald-700 dark:text-emerald-300":"text-muted-foreground")} aria-live="polite">{busy?"Guardando…":enabled?"Recibe clientes":"No recibe clientes"}</span>
+      </span>
+      <span aria-hidden="true" className={"relative h-6 w-11 shrink-0 rounded-full transition-colors "+(enabled?"bg-emerald-600":"bg-slate-400 dark:bg-slate-600")}>
+        <span className={"absolute left-1 top-1 size-4 rounded-full bg-white shadow-sm transition-transform "+(enabled?"translate-x-5":"translate-x-0")}/>
+      </span>
+    </button>
+  );
 }
 
 export function SalesRoutingSettings(){
@@ -127,8 +150,11 @@ export function SalesRoutingSettings(){
         <label className="block text-xs font-medium">Nombre de referencia
           <input value={label} disabled={!!busy} onChange={e=>setLabel(e.target.value)} maxLength={250} placeholder="Ej. Gol Trend 2015" className="mt-1 block w-full rounded-lg border bg-background p-2 text-sm"/>
         </label>
-        <p className="text-xs font-medium">Asesores que recibirán esta publicidad ({draftAssignees.length})</p>
-        <div className="divide-y divide-border rounded-lg border border-border">{advisors.map(a=><AdvisorSwitch key={a.id} name={a.name} enabled={draftAssignees.includes(a.id)} disabled={!!busy} onToggle={()=>setDraftAssignees(old=>old.includes(a.id)?old.filter(id=>id!==a.id):[...old,a.id])}/>)}</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-semibold">Asesores que recibirán esta publicidad</p>
+          <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-semibold tabular-nums" aria-live="polite">{draftAssignees.length} de {advisors.length} activos</span>
+        </div>
+        <div className="grid grid-cols-1 gap-2 min-[500px]:grid-cols-2" role="group" aria-label="Seleccionar asesores para esta publicación">{advisors.map(a=><PublicationAdvisorButton key={a.id} name={a.name} enabled={draftAssignees.includes(a.id)} disabled={!!busy} onToggle={()=>setDraftAssignees(old=>old.includes(a.id)?old.filter(id=>id!==a.id):[...old,a.id])}/>)}</div>
         <div className="flex flex-wrap gap-2"><button type="button" disabled={!!busy||!canSave} onClick={createRule} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">{busy==="create"?"Guardando…":"Guardar publicación"}</button><button type="button" disabled={!!busy} onClick={resetDraft} className="rounded-lg border px-3 py-2 text-sm">Cancelar</button></div>
       </div>}
       {rules.length===0&&!creating&&<div className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">Todavía no hay publicaciones configuradas. Agregá una por enlace o elegí una detectada por Meta.</div>}
@@ -137,10 +163,11 @@ export function SalesRoutingSettings(){
         const active=advisors.filter(a=>r.enabled_assignees.includes(a.id)).length;
         return <article key={r.id} className="space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold">{r.label}</h3><p className="mt-0.5 break-all text-xs text-muted-foreground">{r.source_id?"ID de Meta: "+r.source_id:"Regla por enlace exacto"} · {active} activos</p></div>
+            <div className="min-w-0 flex-1"><h3 className="break-words text-sm font-semibold">{r.label}</h3><p className="mt-0.5 break-all text-xs text-muted-foreground">{r.source_id?"ID de Meta: "+r.source_id:"Regla por enlace exacto"}</p></div>
             {safe&&<a href={safe} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">Ver publicación <ExternalLink className="size-3"/></a>}
           </div>
-          <div className="divide-y divide-border rounded-lg border border-border">{advisors.map(a=><AdvisorSwitch key={a.id} name={a.name} enabled={r.enabled_assignees.includes(a.id)} busy={busy===r.id+":"+a.id} disabled={!!busy} onToggle={()=>toggleRule(r,a)}/>)}</div>
+          <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-muted-foreground">Asesores de esta publicación</span><span className={"rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums "+(active?"bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300":"bg-muted text-muted-foreground")} aria-live="polite">{active} de {advisors.length} activos</span></div>
+          <div className="grid grid-cols-1 gap-2 min-[500px]:grid-cols-2" role="group" aria-label={"Asesores de "+r.label}>{advisors.map(a=><PublicationAdvisorButton key={a.id} name={a.name} enabled={r.enabled_assignees.includes(a.id)} busy={busy===r.id+":"+a.id} disabled={!!busy} onToggle={()=>toggleRule(r,a)}/>)}</div>
           {active===0&&<p role="status" className="rounded-lg border border-amber-500/40 p-2 text-xs">Sin asesores activos: los clientes de esta publicación quedarán sin asignar.</p>}
           <div className="flex items-center justify-end"><button type="button" disabled={!!busy} onClick={()=>{if(window.confirm("¿Quitar esta regla? Los futuros clientes de esta publicación volverán a la distribución general."))void mutate("remove:"+r.id,{action:"publication-remove",ruleId:r.id},()=>setData(old=>old?{...old,rules:old.rules.filter(x=>x.id!==r.id)}:null));}} className="rounded-md px-2 py-1 text-xs text-destructive hover:bg-muted disabled:opacity-50">Quitar regla</button></div>
         </article>;
