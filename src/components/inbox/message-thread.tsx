@@ -55,6 +55,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageBubble } from "./message-bubble";
+import { AdOriginBanner } from "./ad-origin-banner";
 import { SharedPrivateHistory } from "./shared-private-history";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
@@ -1159,6 +1160,8 @@ export function MessageThread({
         </div>}
   
       </div>
+
+      <AdOriginBanner key={conversation.id} conversationId={conversation.id} messages={messages} resyncToken={resyncToken} />
 
       {/* Messages Area */}
       <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-3 sm:py-1.5">

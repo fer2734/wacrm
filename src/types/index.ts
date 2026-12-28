@@ -269,6 +269,8 @@ export interface Message {
    * 'interactive'` and `sender_type` is agent/bot. Migration 035.
    */
   interactive_payload?: InteractiveMessagePayload;
+  /** Meta-confirmed origin on the inbound message that carried it. */
+  ad_referral?: import("@/lib/whatsapp/ad-referral").AdReferral | null;
   /**
    * True when the AI auto-reply bot generated + sent this message (as
    * opposed to a human agent or a deterministic Flow/automation send,

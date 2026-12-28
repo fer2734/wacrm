@@ -32,6 +32,7 @@ import {
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
 import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
+import { parseAdReferral } from '@/lib/whatsapp/ad-referral'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -98,6 +99,8 @@ interface WhatsAppMessage {
   button?: { text?: string; payload?: string }
   /** Present when the customer swipe-replies to one of our messages. */
   context?: { id: string }
+  /** Only present when Meta includes the originating advertisement or post. */
+  referral?: unknown
 }
 
 /** One entry of a failed status's `errors` array, as Meta sends it. */
@@ -722,6 +725,7 @@ async function processMessage(
         // the column; null for every other content_type so existing inserts
         // behave identically.
         interactive_reply_id: interactiveReplyId,
+        ad_referral: parseAdReferral(message.referral),
       },
       { onConflict: 'conversation_id,message_id', ignoreDuplicates: true }
     )

@@ -412,6 +412,24 @@ beforeEach(() => {
 })
 
 describe('inbound webhook: idempotent insert (#367)', () => {
+  it('persists the Meta referral with its original inbound message', async () => {
+    await runWebhook({...TEXT_MESSAGE, referral: {
+      source_type: 'ad', source_id: '12345', source_url: 'https://fb.me/test',
+      headline: 'Volkswagen Gol Trend 2015', body: 'Consultá por cuotas', ctwa_clid: 'test-click'
+    }})
+    expect(h.state.upsertCalls[0].row).toMatchObject({ad_referral: {
+      source_type: 'ad', source_id: '12345', source_url: 'https://fb.me/test',
+      headline: 'Volkswagen Gol Trend 2015', body: 'Consultá por cuotas', ctwa_clid: 'test-click'
+    }})
+  })
+  it('does not invent an organic or paid origin when referral is absent', async () => {
+    await runWebhook()
+    expect(h.state.upsertCalls[0].row).toMatchObject({ad_referral: null})
+  })
+  it('does not persist unsafe publication links or invalid referral objects', async () => {
+    await runWebhook({...TEXT_MESSAGE, referral:{source_type:'ad',source_id:'42',source_url:'https://facebook.com.attacker.invalid/foo'}})
+    expect(h.state.upsertCalls[0].row).toMatchObject({ad_referral:{source_type:'ad',source_id:'42',source_url:undefined}})
+  })
   it('a genuine first delivery persists once and fans out downstream', async () => {
     await runWebhook()
 
