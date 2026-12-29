@@ -326,6 +326,12 @@ export type ParsedInbound =
       meta_message_id: string;
     }
   | {
+      kind: "non_text";
+      /** Attachment or unsupported envelope, never a typed response. */
+      content_type: string;
+      meta_message_id: string;
+    }
+  | {
       kind: "interactive_reply";
       /** The reply_id of the tapped button or list row. */
       reply_id: string;

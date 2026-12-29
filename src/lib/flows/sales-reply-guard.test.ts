@@ -26,3 +26,12 @@ describe("Valle sales intake guard",()=>{
 });
 
 it("accepts a used vehicle as capital without inventing an amount",()=>expect(validateSalesAnswer("capital","Tengo un usado para entregar")).toEqual({kind:"accept",value:"Tengo un usado para entregar"}));
+
+import {isTechnicalMessageText,isValidCommercialIdentityAnswer} from "./sales-reply-guard";
+it.each(["[Unsupported message type: unsupported]","[Interactive reply]","[Mensaje no compatible de WhatsApp]","[Respuesta interactiva sin contenido]"])("recognizes the display-only label %s",value=>{
+ expect(isTechnicalMessageText(value)).toBe(true);
+ expect(isValidCommercialIdentityAnswer("nombre",value)).toBe(false);
+});
+it.each(["25 de mayo","Hola","¿De dónde son?","OK","Gracias","soy de Neuquén"])("does not misclassify %s as someone's name",value=>expect(isValidCommercialIdentityAnswer("nombre",value)).toBe(false));
+it.each(["Ricardo Valdez","María José","Me llamo Pedro","O'Connor"])("accepts a valid name %s",value=>expect(isValidCommercialIdentityAnswer("nombre",value)).toBe(true));
+it("accepts numerical locality names",()=>expect(isValidCommercialIdentityAnswer("localidad","25 de Mayo, La Pampa")).toBe(true));

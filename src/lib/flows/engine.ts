@@ -41,6 +41,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { isTechnicalMessageText, isValidCommercialIdentityAnswer, salesAside } from "./sales-reply-guard";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
 import { removeContactTag } from "@/lib/contacts/tag-write";
 import { checkRunTimeout, markRunTimedOut, type RunTimeoutCheck } from "./timeout";
@@ -131,7 +132,8 @@ export function matchesKeywordTrigger(
  * silently breaks the author who keyed on it.
  */
 export function entryTriggerTexts(message: ParsedInbound): string[] {
-  if (message.kind === "text") return [message.text];
+  if (message.kind === "non_text") return [];
+  if (message.kind === "text") return isTechnicalMessageText(message.text) ? [] : [message.text];
   return [...new Set([message.reply_title, message.reply_id])].filter(
     (v): v is string => Boolean(v && v.trim()),
   );
@@ -504,7 +506,9 @@ async function executeHandoff(
   if (cfg.round_robin && run.conversation_id) {
     const labels: Record<string,string> = { nombre:"Nombre", localidad:"Localidad", tipo_vehiculo:"Vehículo", marca:"Marca", modelo:"Modelo", anios:"Años aproximados", cilindrada:"Cilindrada", tiene_capital:"Tiene capital", capital:"Capital disponible", cuota:"Cuota mensual", vehiculo:"Vehículo solicitado",usado:"Usado para entregar",year:"Año",tipo_operacion:"Operación",operacion:"Operación", additional_details:"Información complementaria" };
     const reason = node.node_key === "fallback" ? "Derivación por respuesta no reconocida" : node.node_key === "human_request" ? "Solicitud de atención humana" : "Consulta comercial recibida";
-    const summary = [reason, ...Object.entries(labels).filter(([key]) => run.vars[key] != null && String(run.vars[key]).trim()).map(([key,label]) => label + ": " + String(run.vars[key]))].join("\n");
+    const summary = [reason, ...Object.entries(labels).filter(([key]) => run.vars[key] != null && String(run.vars[key]).trim() &&
+      !isTechnicalMessageText(String(run.vars[key])) &&
+      (!(key === "nombre" || key === "localidad") || isValidCommercialIdentityAnswer(key, String(run.vars[key])))).map(([key,label]) => label + ": " + String(run.vars[key]))].join("\n");
     // The regular intake sends its farewell in the preceding despedida node.
     // Early handoffs bypass that node and need their own customer-facing notice.
     if (node.node_key !== "handoff" && run.contact_id) {
@@ -693,7 +697,10 @@ async function advanceFromNodeKey(
           conversationId: run.conversation_id!,
           stopWhenAssigned: true, idleResumeRunId: run.end_reason === "idle_resumed" ? run.id : undefined,
           contactId: run.contact_id!,
-          text: interpolateVars(cfg.text, run.vars),
+          text: interpolateVars(node.node_key === "despedida" &&
+            !isValidCommercialIdentityAnswer("nombre", String(run.vars.nombre ?? ""))
+            ? cfg.text.replace(/,\s*\{\{vars\.nombre\}\}/g, "")
+            : cfg.text, run.vars),
         });
         await logEvent(db, run.id, "message_sent", node.node_key, {
           node_type: "send_message",
@@ -1128,6 +1135,12 @@ async function handleReplyForActiveRun(
   const currentNode = nodes.get(run.current_node_key!)!;
   const isSales = (flow.trigger_config as Record<string, unknown>).sales_intake === true;
 
+  // Keep the current question open; media and transport labels are never
+  // captured, and must not trigger a fallback or a second automation.
+  if (message.kind === "non_text" || (message.kind === "text" && isTechnicalMessageText(message.text))) {
+    return { consumed: true, flow_run_id: run.id, outcome: "no_match" };
+  }
+
   // Two ways a reply can advance:
   //   1. Interactive button/list tap on a send_buttons/send_list node.
   //   2. Text reply on a collect_input node — capture into vars.
@@ -1146,6 +1159,11 @@ async function handleReplyForActiveRun(
   ) {
     const cfg = currentNode.config as unknown as CollectInputNodeConfig;
     const captured = message.text.trim();
+    if (isSales && (salesAside(captured) ||
+      ((cfg.var_key === "nombre" || cfg.var_key === "localidad") &&
+       !isValidCommercialIdentityAnswer(cfg.var_key, captured)))) {
+      return { consumed: true, flow_run_id: run.id, outcome: "no_match" };
+    }
     if (captured.length > 0 && cfg.var_key && cfg.next_node_key) {
       const vehicle = isSales && currentNode.node_key === "vehicle_interest" && cfg.var_key === "vehiculo"
         ? takeVehicleReply(run.vars, captured) : null;
@@ -1344,7 +1362,7 @@ async function startNewRun(
   nodes: Map<string, FlowNodeRow>,
 ): Promise<DispatchInboundResult> {
   const unified = (flow.trigger_config as Record<string, unknown>).sales_intake === true && nodes.get(flow.entry_node_id!)?.config.next_node_key === "vehicle_interest" && nodes.has("capital");
-  const openingVars = unified && input.message.kind === "text" ? initialVehicleVars(input.message.text) : {};
+  const openingVars = unified && input.message.kind === "text" && !isTechnicalMessageText(input.message.text) ? initialVehicleVars(input.message.text) : {};
   // INSERT — partial unique index `idx_one_active_run_per_contact`
   // catches concurrent inserts with 23505. We catch and return as
   // consumed:true (the parallel webhook handles it).
@@ -1400,9 +1418,10 @@ async function startNewRun(
   }
 
   // Run the advance loop starting from the entry node.
-  if ((flow.trigger_config as Record<string, unknown>).sales_intake === true && input.message.kind === "text" &&
-      (!input.message.text.trim() || /\b(?:asesor|vendedor|humano|no entiendo|hablar con (?:una )?persona|ll[aá]mame|ll[aá]menme)\b/i.test(input.message.text))) {
-    await executeHandoff(db, run, { node_key: "human_request", config: { round_robin: true, note: "Solicitud inicial de atención humana. Mensaje: " + input.message.text } } as unknown as FlowNodeRow);
+  if ((flow.trigger_config as Record<string, unknown>).sales_intake === true && (
+      (input.message.kind === "non_text" && input.message.content_type === "audio") ||
+      (input.message.kind === "text" && (!input.message.text.trim() || /\b(?:asesor|vendedor|humano|no entiendo|hablar con (?:una )?persona|ll[aá]mame|ll[aá]menme)\b/i.test(input.message.text))))) {
+    await executeHandoff(db, run, { node_key: "human_request", config: { round_robin: true, note: "Solicitud inicial de atención humana." } } as unknown as FlowNodeRow);
     return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
   }
   const intakeEntry = unified && alreadySpecified(run.vars) ? "capital" : (flow.trigger_config as Record<string, unknown>).sales_intake === true && run.vars.vehiculo && nodes.has("resources") ? "resources" : flow.entry_node_id!;

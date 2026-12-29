@@ -29,3 +29,18 @@ export function validateSalesAnswer(key:string,raw:string):ReplyCheck{
  if((key==="nombre"||key==="localidad")&&(!/\p{L}/u.test(value)||value.length>100))return {kind:"clarify"};
  return {kind:"accept",value};
 }
+
+/** Transport labels are display-only, even if a legacy caller marks one as text. */
+export function isTechnicalMessageText(value:string):boolean {
+ return /^\s*\[(?:Unsupported message type:[^\]]*|Interactive reply|Mensaje no compatible de WhatsApp|Respuesta interactiva sin contenido)\]\s*$/i.test(value);
+}
+
+/** Do not turn images, greetings, questions or numeric localities into names. */
+export function isValidCommercialIdentityAnswer(key:string, raw:string):boolean {
+ const value=raw.trim(), normalized=normalizeSalesReply(value);
+ if(!value||value.length>100||isTechnicalMessageText(value)||salesAside(value)||/[¿?]/.test(value))return false;
+ if(/^(?:ok(?:ay)?|dale|si|no|gracias|muchas gracias|bien|perfecto|no lo se|no se|a definir|no quiero decirlo)$/.test(normalized))return false;
+ if(!/\p{L}/u.test(value))return false;
+ if(key==="nombre")return /^[\p{L}\p{M}][\p{L}\p{M}\s.'’-]*$/u.test(value)&&!/^(?:soy de|vivo en|de la localidad|de la ciudad)\b/i.test(normalized)&&!/^(?:la pampa|rio negro|neuquen|general roca|san martin de los andes|buenos aires|cipolletti|villa regina|cutral co|plaza huincul|cinco saltos|centenario|anelo)$/.test(normalized);
+ return true;
+}

@@ -430,6 +430,24 @@ describe('inbound webhook: idempotent insert (#367)', () => {
     await runWebhook({...TEXT_MESSAGE, referral:{source_type:'ad',source_id:'42',source_url:'https://facebook.com.attacker.invalid/foo'}})
     expect(h.state.upsertCalls[0].row).toMatchObject({ad_referral:{source_type:'ad',source_id:'42',source_url:undefined}})
   })
+  it('stores unsupported WhatsApp envelopes without turning them into typed answers', async () => {
+    await runWebhook({...TEXT_MESSAGE,type:'unsupported', text:undefined})
+    expect(h.state.upsertCalls[0].row).toMatchObject({content_type:'text',content_text:'[Mensaje no compatible de WhatsApp]'})
+    expect(h.dispatchInboundToFlows).toHaveBeenCalledWith(expect.objectContaining({
+      message:expect.objectContaining({kind:'non_text',content_type:'unsupported'})
+    }))
+    expect(h.resumeAwaitingReply).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+  it('retains image captions but never interprets them as a typed answer', async () => {
+    await runWebhook({...TEXT_MESSAGE,type:'image',text:undefined,image:{id:'image-1',mime_type:'image/jpeg',caption:'Mi auto'}})
+    expect(h.state.upsertCalls[0].row).toMatchObject({content_type:'image',content_text:'Mi auto'})
+    expect(h.dispatchInboundToFlows).toHaveBeenCalledWith(expect.objectContaining({
+      message:expect.objectContaining({kind:'non_text',content_type:'image'})
+    }))
+    expect(h.resumeAwaitingReply).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
   it('a genuine first delivery persists once and fans out downstream', async () => {
     await runWebhook()
 

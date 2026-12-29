@@ -803,6 +803,10 @@ async function processMessage(
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
   // ============================================================
+  // Attachments and synthetic display labels are not typed answers.
+  // Keep the message in the inbox without treating it as a form field.
+  const actualText = message.type === 'text' && !!message.text?.body?.trim()
+  const actualReply = actualText || !!interactiveReplyId
   const flowResult = await dispatchInboundToFlows({
     accountId,
     userId: configOwnerUserId,
@@ -816,11 +820,17 @@ async function processMessage(
             reply_title: contentText ?? '',
             meta_message_id: message.id,
           }
-        : {
-            kind: 'text',
-            text: contentText ?? message.text?.body ?? '',
-            meta_message_id: message.id,
-          },
+        : actualText
+          ? {
+              kind: 'text',
+              text: message.text!.body!,
+              meta_message_id: message.id,
+            }
+          : {
+              kind: 'non_text',
+              content_type: message.type,
+              meta_message_id: message.id,
+            },
     isFirstInboundMessage,
   })
   const flowConsumed = flowResult.consumed
@@ -830,7 +840,7 @@ async function processMessage(
   // message all exist before any step — including send_message — runs.
   // Fire-and-forget: a slow or failing automation must not block the
   // webhook's 200 OK response to Meta.
-  const inboundText = contentText ?? message.text?.body ?? ''
+  const inboundText = actualReply ? (contentText ?? message.text?.body ?? '') : ''
 
   // An automation parked at a "wait for reply" Send Buttons / Send List
   // step takes this message as its reply — a tap or typed text — and
@@ -840,7 +850,7 @@ async function processMessage(
   // BEFORE the trigger dispatch so the message that parks a run can
   // never also resume it. Flows still win: only checked if no flow
   // consumed the message. Never throws.
-  const automationConsumed = flowConsumed
+  const automationConsumed = flowConsumed || !actualReply
     ? false
     : await resumeAwaitingReply({
         accountId,
@@ -863,7 +873,8 @@ async function processMessage(
   // Content-level triggers are suppressed when a flow or a waiting
   // automation consumed the message — see the comment blocks above.
   if (!contentConsumed) {
-    automationTriggers.push('new_message_received', 'keyword_match')
+    automationTriggers.push('new_message_received')
+    if (actualReply) automationTriggers.push('keyword_match')
     // Interactive tap → fire the interactive_reply trigger too (only
     // meaningful when a button/list reply actually arrived). Enables
     // automation-only chained menus; when a Flow owns the menu it will
@@ -908,7 +919,7 @@ async function processMessage(
   // the account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (!contentConsumed && !interactiveReplyId && inboundText.trim()) {
+  if (!contentConsumed && actualText && !interactiveReplyId && inboundText.trim()) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,
@@ -1109,7 +1120,7 @@ async function parseMessageContent(
           interactiveReplyId: reply.id,
         }
       }
-      return { ...empty, contentText: '[Interactive reply]' }
+      return { ...empty, contentText: '[Respuesta interactiva sin contenido]' }
     }
 
     case 'button': {
@@ -1137,7 +1148,7 @@ async function parseMessageContent(
     default:
       return {
         ...empty,
-        contentText: `[Unsupported message type: ${message.type}]`,
+        contentText: '[Mensaje no compatible de WhatsApp]',
       }
   }
 }
