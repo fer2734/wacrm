@@ -32,6 +32,9 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ConversationStage } from "./conversation-stage";
@@ -39,7 +42,7 @@ import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
 import { useRouter } from "next/navigation";
 import { InboxStageScrollArea } from "@/components/inbox/inbox-stage-scroll-area";
-import { inboxScope, inboxDisplayName, makeInboxCsv } from "@/lib/inbox/inbox-export";
+import { inboxScope, inboxDisplayName, type ExportRow } from "@/lib/inbox/inbox-export";
 import { chatDay } from "@/lib/whatsapp-display";
 
 interface ConversationListProps {
@@ -508,12 +511,14 @@ export function ConversationList({
   const unknownName=t("unknown"),unassignedLabel=t("filterUnassigned");
   const exportReady=!!accountId&&!!user?.id&&!!accountRole&&!loading&&!listError&&archivesLoaded&&!archivesError&&stageReady&&!stageError&&!archiveBusy&&listIdentity===exportIdentity&&archivesIdentity===JSON.stringify([accountId,user?.id])&&stageIdentity===JSON.stringify([accountId,user?.id,accountRole,conversationIdsKey]);
   const filteredExportReady=exportReady&&(!summarySearchKey||!!summaryMatches&&!summaryMatches.error);
-  function exportChats(all:boolean){
-    if(!(all?exportReady:filteredExportReady))return;
+  const [exporting,setExporting]=useState(false);
+  async function exportChats(all:boolean,format:"xlsx"|"pdf"){
+    if(exporting||!(all?exportReady:filteredExportReady))return;
     const rows=all?[...scoped].sort(byInboxOrder):filtered;
     if(!rows.length){toast.info("No hay chats para exportar");return;}
+    setExporting(true);
     try{
-      const csv=makeInboxCsv(rows.map(conv=>{
+      const exportRows:ExportRow[]=rows.map(conv=>{
         const stage=salesStages[conv.id], entryMonth=monthMap[refKey(conv.contact_id)];
         return {
           name:inboxDisplayName(conv,conv.contact?.id?aliases[conv.contact.id]:undefined,unknownName),
@@ -525,16 +530,26 @@ export function ConversationList({
           unread:conv.unread_count,
           derived:!!conv.assigned_at&&conv.private_derivation_at===conv.assigned_at,
         };
-      }),canManageMembers,now);
-      const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+      });
+      const scope=(showArchives?"Chats archivados":"Bandeja de entrada")+(all?" · Completa":" · Listado actual");
+      let blob:Blob;
+      if(format==="xlsx"){
+        const {makeInboxXlsx}=await import("@/lib/inbox/inbox-xlsx");
+        const bytes=makeInboxXlsx(exportRows,canManageMembers,now);
+        blob=new Blob([new Uint8Array(bytes)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+      }else{
+        const {makeInboxPdf}=await import("@/lib/inbox/inbox-pdf");
+        blob=new Blob([makeInboxPdf(exportRows,canManageMembers,now,scope)],{type:"application/pdf"});
+      }
+      const url=URL.createObjectURL(blob);
       const link=document.createElement("a");
       link.href=url;
-      link.download="valle-"+(showArchives?"archivados":"bandeja")+(all?"-completa":"-filtrada")+"-"+chatDay(new Date().toISOString())+".csv";
+      link.download="valle-"+(showArchives?"archivados":"bandeja")+(all?"-completa":"-filtrada")+"-"+chatDay(new Date().toISOString())+"."+format;
       document.body.appendChild(link);
       link.click();
       link.remove();
       setTimeout(()=>URL.revokeObjectURL(url),60000);
-    }catch{toast.error("No se pudo generar el archivo");}
+    }catch{toast.error("No se pudo generar el archivo");}finally{setExporting(false);}
   }
 
   return (
@@ -721,12 +736,21 @@ export function ConversationList({
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1 lg:py-0.5 text-xs font-medium text-muted-foreground">
         <span>{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</span>
         <DropdownMenu>
-          <DropdownMenuTrigger disabled={!exportReady||!scoped.length} title={exportReady?"Exportar chats a Excel (CSV)":"Esperá a que se cargue el listado y las etapas"} className="inline-flex min-h-8 lg:min-h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-primary hover:bg-muted disabled:opacity-50">
-            <Download className="size-3.5" aria-hidden="true"/> Exportar <ChevronDown className="size-3" aria-hidden="true"/>
+          <DropdownMenuTrigger disabled={exporting||!exportReady||!scoped.length} title={exportReady?"Exportar chats a Excel o PDF":"Esperá a que se cargue el listado y las etapas"} className="inline-flex min-h-8 lg:min-h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-primary hover:bg-muted disabled:opacity-50">
+            <Download className="size-3.5" aria-hidden="true"/> {exporting?"Generando…":"Exportar"} <ChevronDown className="size-3" aria-hidden="true"/>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">
-            <DropdownMenuItem onClick={()=>exportChats(true)}>Toda {showArchives?"la lista de archivados":"la bandeja"} ({scoped.length.toLocaleString("es-AR")})</DropdownMenuItem>
-            <DropdownMenuItem disabled={!filteredExportReady||!filtered.length} onClick={()=>exportChats(false)}>Listado actual ({filtered.length.toLocaleString("es-AR")})</DropdownMenuItem>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Excel (.xlsx)</DropdownMenuLabel>
+              <DropdownMenuItem onClick={()=>void exportChats(true,"xlsx")}>Toda {showArchives?"la lista de archivados":"la bandeja"} ({scoped.length.toLocaleString("es-AR")})</DropdownMenuItem>
+              <DropdownMenuItem disabled={!filteredExportReady||!filtered.length} onClick={()=>void exportChats(false,"xlsx")}>Listado actual ({filtered.length.toLocaleString("es-AR")})</DropdownMenuItem>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator/>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>PDF · 2 columnas por hoja</DropdownMenuLabel>
+              <DropdownMenuItem onClick={()=>void exportChats(true,"pdf")}>Toda {showArchives?"la lista de archivados":"la bandeja"} ({scoped.length.toLocaleString("es-AR")})</DropdownMenuItem>
+              <DropdownMenuItem disabled={!filteredExportReady||!filtered.length} onClick={()=>void exportChats(false,"pdf")}>Listado actual ({filtered.length.toLocaleString("es-AR")})</DropdownMenuItem>
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
