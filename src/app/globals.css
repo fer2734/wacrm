@@ -315,7 +315,11 @@ html { font-size: var(--crm-desktop-font, 16px); }
   display: none !important;
 }
 
-/* The thread has a single publication-origin slot; suppress duplicate rows if repeated. */
+/* An empty inbox cannot display old publication cards, even if a browser
+   extension or stale client leaves an orphaned DOM node behind. */
+.crm-inbox-thread-pane[data-crm-active-chat="false"] .crm-ad-origin,
+.crm-inbox-thread-pane[data-crm-active-chat="false"] [aria-label="Publicación de origen"],
+[data-crm-thread-state="empty"] .crm-ad-origin,
 .crm-thread > .crm-ad-origin ~ .crm-ad-origin {
   display: none !important;
 }

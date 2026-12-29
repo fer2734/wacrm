@@ -57,6 +57,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageBubble } from "./message-bubble";
 import { AdOriginBanner } from "./ad-origin-banner";
+import { ConversationThreadSurface } from "./conversation-thread-surface";
 import { SharedPrivateHistory } from "./shared-private-history";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
@@ -963,7 +964,7 @@ export function MessageThread({
   // pattern under the user's eye.
   if (!conversation || !contact) {
     return (
-      <div className={cn("flex flex-1 flex-col items-center justify-center", DOODLE_BG_CLASSES)}>
+      <ConversationThreadSurface conversationId={null} className={cn("flex flex-1 flex-col items-center justify-center", DOODLE_BG_CLASSES)}>
         <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted">
           <MessageSquare className="h-8 w-8 text-muted-foreground" />
         </div>
@@ -973,7 +974,7 @@ export function MessageThread({
         <p className="mt-1 text-xs text-muted-foreground">
           {t("selectConversationHint")}
         </p>
-      </div>
+      </ConversationThreadSurface>
     );
   }
 
@@ -996,7 +997,7 @@ export function MessageThread({
     // clipped and the hover toolbar overlaps the Tags panel. Letting the
     // root shrink lets the bubbles' break-words / max-w caps apply.
     // Issue #257.
-    <div className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
+    <ConversationThreadSurface conversationId={conversation.id} className={cn("crm-thread flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
       <div className="crm-chat-header z-20 flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-1.5 py-0.5 sm:gap-2 sm:px-4 sm:py-3 lg:gap-1.5 lg:px-2 lg:py-1.5">
@@ -1306,6 +1307,6 @@ export function MessageThread({
         onActiveIdChange={handleMediaChange}
         contactLabel={contactDisplayName}
       />
-    </div>
+    </ConversationThreadSurface>
   );
 }

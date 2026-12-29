@@ -712,8 +712,9 @@ function InboxPageInner() {
             its share and pushes the contact-sidebar panel off-screen
             on the right. Issue #165. */}
         <div
+          data-crm-active-chat={!!activeConversation && !!activeContact}
           className={cn(
-            "flex h-full min-w-0 flex-1 lg:flex",
+            "crm-inbox-thread-pane flex h-full min-w-0 flex-1 lg:flex",
             hasActiveConv ? "flex" : "hidden lg:flex",
           )}
         >
