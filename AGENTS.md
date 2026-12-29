@@ -21,14 +21,16 @@ Resolver la solicitud concreta con el menor consumo de contexto, herramientas y 
 - `docs/`, `README.md`: documentación; `package.json`: scripts y dependencias.
 - `Dockerfile`, `docker-compose.yml`, `.github/workflows/`: construcción, ejecución y CI.
 
-## Ahorro de tokens y contexto
-- Empezar por el objetivo, `git status --short` cuando haya copia local, y los archivos relevantes. Buscar símbolos y rutas concretas (p. ej., `rg -n`); ajustar los límites de salida.
-- No leer el repositorio completo, historial extenso, dependencias, lockfiles, archivos generados ni registros completos salvo necesidad justificada. Consultar la guía Next.js pertinente, no toda la documentación.
-- Reutilizar hallazgos de la sesión. No repetir búsquedas, pruebas, compilaciones ni llamadas de herramientas sin una razón.
-- Agrupar cambios relacionados, usar el menor diff útil y evitar refactors, dependencias o cambios de formato ajenos al pedido.
-- Trabajar con razonamiento y herramientas proporcionales a la complejidad; no delegar a subagentes por defecto.
-- Para tareas largas, conservar un resumen breve de objetivo, decisiones, rutas modificadas, pruebas y pendientes. No retranscribir todo el historial.
-- No confundir brevedad con omisión de verificaciones críticas.
+## Desarrollo eficiente (elegir modo según el riesgo, no según la cantidad de texto)
+- **Rápido:** cambio puntual de texto, color, etiqueta, botón o filtro. Buscar símbolo y rango concreto, modificar lo mínimo, comprobar el resultado.
+- **Estándar:** función nueva o regla comercial; identificar rutas/datos afectados, probar regresiones y aplicar un flujo único de revisión y publicación.
+- **Profundo:** seguridad, despliegues fallidos, rendimiento crítico, esquema y datos. Ampliar diagnóstico, preservar respaldos, validar permisos y compatibilidad. No omitir pruebas necesarias por ahorrar contexto.
+- SentinelX: solicitar `capabilities` con detalle `summary` y consultar estado una vez; pedir detalles específicos solo si hay un bloqueo. Descubrir las herramientas por nombre exacto; no listar ni imprimir sus descripciones completas, credenciales o configuración.
+- Buscar con git grep/rg y leer rangos concretos. Usar git status --short, diff --stat y diff --check; mostrar únicamente hunks pertinentes. Evitar lockfiles, archivos generados, repositorio entero, historial y logs completos. Reutilizar resultados ya obtenidos; consultar únicamente la guía Next.js relevante.
+- Agrupar pasos compatibles, sin repetir pruebas, instalaciones, builds o búsquedas exitosas. No delegar tareas pequeñas ni refactorizar fuera de alcance. Mantener un resumen breve del objetivo, archivos y verificaciones.
+- GitHub main es la fuente canónica del CRM: comprobar HEAD y árbol antes de trabajar y no sobrescribir cambios ajenos. Si el servidor no puede hacer fetch, validar el árbol local contra GitHub con el conector. No confiar en copias temporales antiguas.
+- Para producción usar la guía privada del VPS `/srv/valle-devops/README.md` y `python3 /srv/valle-devops/deploy.py`: status → plan → prepare (pruebas focalizadas y build único) → GitHub (commit y árbol verificados) → release (salud y reversión). Emplear una sola vía de despliegue; si EasyPanel autodespliega, comprobar primero y no duplicar un despliegue. No cambiar webhooks sin autorización.
+- Para tareas de código, una compilación de producción tras las pruebas focalizadas; no compilar ni reiniciar por documentación solamente. Ejecutar trabajos largos en segundo plano, guardar logs privados y leer el resultado acotado o el error relevante; no sondear repetidamente.
 
 ## Reglas funcionales y de seguridad
 - Respetar permisos, aislamiento por cuenta y por bandeja, asignaciones, historial de etapas, notas, agenda y estado de conversaciones. No cambiar el bot, las reglas de derivación, estados o automatizaciones si el pedido no los afecta.
