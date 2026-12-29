@@ -6,7 +6,7 @@ import { buildInboxPdf, makeInboxPdf } from "./inbox-pdf";
 
 const now=Date.parse("2026-12-29T12:00:00Z");
 const row={name:'María; "López"',phone:"02984123456",stage:"Interesado",
-  stageAt:"2026-12-27T14:00:00Z",month:"DIC 2026",advisor:"Asesor A",
+  stageAt:"2026-12-27T14:00:00Z",firstAt:"2026-12-26T13:15:00Z",month:"DIC 2026",advisor:"Asesor A",
   agendaAt:"2026-12-30T15:00:00Z",unread:2,derived:true};
 const sheet=(data:Uint8Array)=>strFromU8(unzipSync(data)["xl/worksheets/sheet1.xml"]);
 
@@ -56,6 +56,12 @@ describe("inbox export",()=>{
     }
     const bytes=new Uint8Array(makeInboxPdf(rows,false,now,"Bandeja de entrada"));
     expect(new TextDecoder().decode(bytes.slice(0,5))).toBe("%PDF-");
+  });
+  it("includes the first inbound message date and handles unknown dates without inventing them",()=>{
+    const {pdf}=buildInboxPdf([row,{...row,firstAt:null}],false,now,"Bandeja de entrada");
+    const operators=(pdf.internal as unknown as {pages:string[][]}).pages.flat().join("\n");
+    expect(operators).toContain("Primer mensaje: 26/12/2026 10:15");
+    expect(operators).toContain("Primer mensaje: Sin registro");
   });
   it("handles missing field values and exceptionally long text in PDF",()=>{
     const rows=[{name:"A".repeat(2000),phone:"",stage:"Sin estado",unread:0,derived:false},{...row,name:"💪"}];

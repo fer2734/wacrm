@@ -28,6 +28,7 @@ export type ExportRow = {
   phone: string;
   stage: string;
   stageAt?: string | null;
+  firstAt?: string | null;
   month?: string;
   advisor?: string;
   agendaAt?: string;

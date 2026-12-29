@@ -523,7 +523,7 @@ export function ConversationList({
         return {
           name:inboxDisplayName(conv,conv.contact?.id?aliases[conv.contact.id]:undefined,unknownName),
           phone:displayPhone(conv.contact?.phone),
-          stage:stage?.name??"Sin estado",stageAt:stage?.reviewedAt,
+          stage:stage?.name??"Sin estado",stageAt:stage?.reviewedAt,firstAt:conv.first_inbound_at,
           month:entryMonth?monthName(entryMonth):"",
           advisor:canManageMembers?(conv.assigned_agent_id?assigneeNames[conv.assigned_agent_id]||"Asesor asignado":"Sin asignar"):undefined,
           agendaAt:conv.assigned_agent_id&&conv.contact_id?agenda.assignedContacts[conv.assigned_agent_id+":"+conv.contact_id]:undefined,
@@ -873,7 +873,7 @@ const ConversationItem=memo(function ConversationItem({month,
       )}
     >
       <ChatListContent name={displayName} phone={number} avatarUrl={contact?.avatar_url} unread={conversation.unread_count} now={now}
-        stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} agendaAt={agendaAt}
+        stageAt={salesStage?.name&&salesStage.name!=="Sin estado"?salesStage.reviewedAt:null} firstAt={conversation.first_inbound_at??null} agendaAt={agendaAt}
         nameExtra={privateDerivation&&<span className="shrink-0 text-[10px] font-semibold text-primary">Derivado</span>}>
         <ChatListStage name={salesStage?.name??"Sin estado"}/><MonthTag m={month} s={salesStage?.name}/>
         {assigneeName&&<span className="max-w-full truncate rounded border border-border px-1.5 py-0.5 text-[10px] font-medium" title={assigneeName}>{assigneeName}</span>}
