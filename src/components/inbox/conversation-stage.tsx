@@ -85,7 +85,7 @@ export function ConversationStage({ contactId,conversationId, reviewEnabled=true
     {stages.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
    </select>
    </div>
-   {contactId&&<><div className="col-span-2 flex min-w-0 justify-end py-0.5 lg:col-span-full lg:row-start-2"><MonthEdit k={refKey(contactId)} m={monthMap[refKey(contactId)]} disabled={!canEdit} showCall={false}/></div><RegisterCallButton k={refKey(contactId)} disabled={!canEdit} withLabel className="justify-self-end lg:col-start-3 lg:row-start-1"/></>}
+   {contactId&&<><div className="col-span-2 flex min-w-0 justify-start py-0.5 lg:col-span-full lg:row-start-2 lg:justify-end"><MonthEdit k={refKey(contactId)} m={monthMap[refKey(contactId)]} disabled={!canEdit} showCall={false}/></div><RegisterCallButton k={refKey(contactId)} disabled={!canEdit} withLabel mobileLabel className="justify-self-end lg:col-start-3 lg:row-start-1"/></>}
   </div>
   {failed&&<p role="alert" className="text-center text-xs">{t("loadFailed")} <button type="button" className="underline text-primary" onClick={()=>{setFailed(false);setLoading(true);setRetry(n=>n+1);}}>Reintentar</button></p>}
  </div>;

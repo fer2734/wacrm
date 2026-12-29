@@ -10,7 +10,7 @@ import {useContactNotes} from "@/hooks/use-contact-notes";
 import {useNoteDraft} from "@/hooks/use-note-draft";
 import { NoteContent } from "./note-content";
 
-export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNotesChange }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode; onNotesChange?: (notes:ContactNote[])=>void }) {
+export function ConversationNotes({ contactId, editSignal = 0, infoToggle, infoContent, onNotesChange }: { contactId: string; editSignal?: number; infoToggle?: React.ReactNode; infoContent?: React.ReactNode; onNotesChange?: (notes:ContactNote[])=>void }) {
   const { user, accountId } = useAuth();
   const {notes,loading}=useContactNotes(contactId);
   useEffect(()=>{onNotesChange?.(notes);},[notes,onNotesChange]);
@@ -19,7 +19,6 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   const noteDraft = useNoteDraft(accountId, user?.id, contactId, editingId);
   const draft = noteDraft.value ?? (editingId ? notes.find(note => note.id === editingId)?.note_text ?? "" : "");
   const [saving, setSaving] = useState(false);
-  const [showAll, setShowAll] = useState(false);
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const previousEditSignal = useRef(editSignal);
@@ -93,29 +92,26 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
   const formOpen = adding || editingId !== null;
 
   return (
-    <section className="shrink-0 border-b border-border bg-card px-2 py-0.5" aria-label="Notas de seguimiento">
-      <div className="flex items-center gap-2">
+    <section className="flex min-h-0 min-w-0 flex-col border-b border-border bg-card px-2 py-0.5" aria-label="Seguimiento del cliente">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 py-0.5">
         {infoToggle}
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
           <button type="button" onClick={() => setMobileExpanded(x => !x)}
             aria-expanded={mobileExpanded || formOpen} aria-label="Mostrar u ocultar notas del cliente"
-            className="crm-compact-action flex items-center gap-1 rounded px-1 text-left text-[11px] font-semibold text-foreground hover:bg-muted sm:text-xs">
-            <StickyNote className="size-3.5 shrink-0 text-muted-foreground" />
+            className="crm-compact-action inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-foreground hover:bg-muted aria-expanded:border-primary/30 aria-expanded:bg-primary/10 aria-expanded:text-primary">
+            <StickyNote className="size-3.5 shrink-0" />
             <span>Notas ({notes.length}) {mobileExpanded || formOpen ? "▴" : "▾"}</span>
           </button>
           <button type="button" onClick={newNote}
-            className="crm-compact-action inline-flex min-h-7 items-center gap-1 rounded-md border border-border px-1.5 text-[11px] font-medium hover:bg-muted sm:text-xs">
+            className="crm-compact-action inline-flex min-h-8 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium hover:bg-muted">
             <Plus className="size-3.5" /> Nueva
           </button>
         </div>
       </div>
-      <div className={mobileExpanded || formOpen ? "block" : "hidden"}>
-      {notes.length > 1 && (
-        <button type="button" onClick={() => setShowAll(v => !v)}
-          className="my-1 text-[11px] font-medium text-primary underline">
-          {showAll ? "Ver menos" : "Ver todas (" + notes.length + ")"}
-        </button>
-      )}
+      {(infoContent || mobileExpanded || formOpen) && <div className="min-h-0 overflow-y-auto overscroll-contain">
+      {infoContent}
+      {(mobileExpanded || formOpen)&&<>
+
       {loading ? (
         <p className="mt-1 text-xs text-muted-foreground">Cargando notas...</p>
       ) : notes.length === 0 && !formOpen ? (
@@ -123,8 +119,8 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
           Sin notas. Tocá para agregar una.
         </button>
       ) : (
-        <div className="mt-1 max-h-40 space-y-1 overflow-y-auto">
-          {(showAll ? notes : notes.slice(0, 1)).map(note => (
+        <div className="mt-1 space-y-1">
+          {notes.map(note => (
             <div key={note.id} className="flex items-start justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
               <div className="min-w-0 flex-1">
                 <NoteContent value={note.note_text} textSize="text-sm" />
@@ -162,7 +158,8 @@ export function ConversationNotes({ contactId, editSignal = 0, infoToggle, onNot
           </div>
         </div>
       )}
-      </div>
+      </>}
+      </div>}
     </section>
   );
 }

@@ -38,7 +38,7 @@ export function MonthTag({m,s}:{m?:string;s?:string}){
  const [now,next]=months();
  return <span className="wa-stage rounded px-1.5 py-0.5 text-[11px] font-semibold" data-tone={m<now?s==="Venta cerrada"?"gray":"red":m===now?"green":m===next?"orange":"blue"}>{monthName(m)}</span>
 }
-export function RegisterCallButton({k,disabled=false,withLabel=false,className=""}:{k:string;disabled?:boolean;withLabel?:boolean;className?:string}){
+export function RegisterCallButton({k,disabled=false,withLabel=false,mobileLabel=false,className=""}:{k:string;disabled?:boolean;withLabel?:boolean;mobileLabel?:boolean;className?:string}){
  const {accountId}=useAuth();
  const [busy,setBusy]=useState(false);
  async function register(){
@@ -53,7 +53,7 @@ export function RegisterCallButton({k,disabled=false,withLabel=false,className="
    toast.success("Intento de hoy registrado");
   }catch{toast.error("No se pudo registrar la llamada")}finally{setBusy(false)}
  }
- return <button type="button" disabled={disabled||busy} title="Registrar intento de contacto de hoy" aria-label="Registrar llamada" className={"inline-flex shrink-0 items-center justify-center rounded p-1 text-primary hover:bg-muted disabled:opacity-50 "+(withLabel?"lg:h-7 lg:whitespace-nowrap lg:border lg:border-primary/30 lg:px-2 lg:text-[11px] lg:font-medium ":"")+className} onClick={()=>void register()}><PhoneCall size={15} className={withLabel?"lg:hidden":""}/>{withLabel&&<span className="hidden lg:inline">{busy?"Guardando…":"Registrar Llamada"}</span>}</button>
+ return <button type="button" disabled={disabled||busy} title="Registrar intento de contacto de hoy" aria-label="Registrar llamada" className={"inline-flex shrink-0 items-center justify-center rounded p-1 text-primary hover:bg-muted disabled:opacity-50 "+(withLabel?(mobileLabel?"h-7 gap-1 whitespace-nowrap border border-primary/30 px-1.5 text-[11px] font-medium ":"lg:h-7 lg:whitespace-nowrap lg:border lg:border-primary/30 lg:px-2 lg:text-[11px] lg:font-medium "):"")+className} onClick={()=>void register()}><PhoneCall size={15} className={withLabel&&!mobileLabel?"lg:hidden":"shrink-0"}/>{withLabel&&<span className={mobileLabel?"":"hidden lg:inline"}>{busy?"Guardando…":"Registrar Llamada"}</span>}</button>
 }
 export function MonthEdit({k,m,disabled=false,showCall=true}:{k:string;m?:string;disabled?:boolean;showCall?:boolean}){
  const {accountId}=useAuth();const [busy,setBusy]=useState(false);const [history,setHistory]=useState<{month:string;by:string;when:string}[]|null>(null);

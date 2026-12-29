@@ -31,6 +31,7 @@ import type {
 import {
   MessageSquare,
   ChevronDown,
+  ClipboardList,
   UserPlus,
   Check,
   Clock,
@@ -195,7 +196,6 @@ export function MessageThread({
   const [retryThread,setRetryThread]=useState(0);
   const [threadNotes,setThreadNotes]=useState<ContactNote[]>([]);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
-  useEffect(()=>setSummaryExpanded(false),[conversation?.id]);
   const [agendaOpen, setAgendaOpen] = useState(false);
   useEffect(() => { setSummaryExpanded(false); setAgendaOpen(false); }, [conversation?.id]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1152,12 +1152,12 @@ export function MessageThread({
 
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
-      <div className="crm-conversation-toolbar shrink-0 min-w-0 max-h-[32dvh] overflow-y-auto overscroll-contain">
+      <div className="crm-conversation-toolbar flex min-h-0 min-w-0 flex-col overflow-hidden">
         <ConversationStage contactId={contact.id} key={conversation.id} conversationId={conversation.id} reviewEnabled={!!conversation.assigned_agent_id && (canManageMembers || conversation.assigned_agent_id===user?.id)} />
-        <ConversationNotes key={contact.id} contactId={contact.id} onNotesChange={setThreadNotes} infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action flex shrink-0 items-center gap-1 rounded px-1.5 text-xs font-semibold text-foreground hover:bg-muted">Resumen <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}/>
-        {summaryExpanded && <div className="max-h-[25dvh] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-card">
-          <BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id}/>
-        </div>}
+        <ConversationNotes key={contact.id} contactId={contact.id} onNotesChange={setThreadNotes}
+          infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-foreground hover:bg-muted aria-expanded:border-primary/30 aria-expanded:bg-primary/10 aria-expanded:text-primary"><ClipboardList className="size-3.5 shrink-0"/>Resumen Bot <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}
+          infoContent={summaryExpanded?<BotIntakeSummary key={conversation.id} conversationId={conversation.id} contactId={contact.id} showHeading={false}/>:null}/>
+
   
       </div>
 

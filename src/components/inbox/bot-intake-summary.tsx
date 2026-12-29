@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 
 import {botSummaryGroups,type SummaryFields} from "@/lib/inbox/bot-summary";
 
-export function BotIntakeSummary({ conversationId, contactId }: { conversationId: string; contactId?: string }) {
+export function BotIntakeSummary({ conversationId, contactId, showHeading = true }: { conversationId: string; contactId?: string; showHeading?: boolean }) {
   const [vars, setVars] = useState<SummaryFields | null>(null);
   const [salesInfo, setSalesInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,10 +80,10 @@ export function BotIntakeSummary({ conversationId, contactId }: { conversationId
   const groups = botSummaryGroups(vars);
 
   return (
-    <section aria-label="Resumen del BOT" className="min-w-0 shrink-0 bg-card px-2 py-1.5">
-      <h3 className="mb-1 flex items-center gap-1 text-xs font-semibold text-foreground">
-        <ClipboardList className="size-3.5 shrink-0 text-primary" /> Resumen del BOT
-      </h3>
+    <section aria-label="Resumen Bot" className="min-w-0 shrink-0 bg-card px-2 py-1.5">
+      {showHeading&&<h3 className="mb-1 flex items-center gap-1 text-xs font-semibold text-foreground">
+        <ClipboardList className="size-3.5 shrink-0 text-primary" /> Resumen Bot
+      </h3>}
       {salesInfo!==null && <div className="mb-1.5 rounded-md border border-border bg-muted/40 px-1.5 py-1"><p className="text-[10px] font-semibold text-muted-foreground">Información comercial actualizada</p><p className="whitespace-pre-wrap break-words text-[11px] leading-tight [overflow-wrap:anywhere]">{salesInfo||"Sin información"}</p></div>}
       {loading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Cargando resumen...</p>
         : error ? <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="text-xs text-destructive">{error}</p><button type="button" className="text-xs font-semibold text-primary underline underline-offset-2" onClick={()=>setRetryKey(value=>value+1)}>Reintentar</button></div>
