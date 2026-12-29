@@ -1151,6 +1151,8 @@ export function MessageThread({
         </div>
       </div>
 
+      <AdOriginBanner key={conversation.id} conversationId={conversation.id} messages={messages} resyncToken={resyncToken} />
+
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <div className="crm-conversation-toolbar flex min-h-0 min-w-0 flex-col overflow-hidden">
@@ -1161,8 +1163,6 @@ export function MessageThread({
 
   
       </div>
-
-      <AdOriginBanner key={conversation.id} conversationId={conversation.id} messages={messages} resyncToken={resyncToken} />
 
       {/* Messages Area */}
       <div ref={scrollRef} onScroll={(event) => { const el = event.currentTarget; followLatestRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 py-1 sm:px-3 sm:py-1.5">

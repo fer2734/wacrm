@@ -50,14 +50,16 @@ export function AdOriginBanner({ conversationId, messages, resyncToken }: {
     } catch { toast.error("Seleccioná y copiá el enlace de la publicación"); }
   }
   return (
-    <section className="crm-ad-origin flex shrink-0 items-center gap-1.5 border-b border-border bg-card px-2 py-1 text-[11px]" aria-label="Publicación de origen">
-      <Megaphone className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+    <section className="crm-ad-origin flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-1 text-[12px] lg:gap-1.5 lg:text-[11px]" aria-label="Publicación de origen">
+      <Megaphone className="size-4 shrink-0 text-primary lg:size-3.5" aria-hidden="true" />
       <div className="min-w-0 flex-1">
-        <span className="font-semibold text-foreground">Publicación de origen · Meta</span>
-        <p className="truncate text-muted-foreground" title={title}>{title}</p>
+        <span className="font-semibold leading-tight text-foreground">Publicación de origen · Meta</span>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <p className="w-full min-w-0 truncate text-muted-foreground lg:w-auto lg:flex-1" title={title}>{title}</p>
+          {origin.source_id && (origin.headline || origin.body) && <span className="max-w-full break-all text-[11px] leading-tight text-muted-foreground" title={origin.source_id}>ID: {origin.source_id}</span>}
+        </div>
       </div>
-      {origin.source_id && <span className="hidden max-w-28 truncate text-muted-foreground sm:inline" title={origin.source_id}>ID: {origin.source_id}</span>}
-      <button type="button" onClick={() => setDetailsOpen(true)} className="inline-flex min-h-8 shrink-0 touch-manipulation items-center gap-1 rounded px-2 py-1 font-semibold text-primary hover:bg-muted lg:min-h-6" aria-label="Ver publicación de origen">Ver <ExternalLink className="size-3" aria-hidden="true" /></button>
+      <button type="button" onClick={() => setDetailsOpen(true)} className="inline-flex min-h-[44px] shrink-0 touch-manipulation items-center gap-1 rounded-md border border-primary/25 bg-primary/5 px-2 py-1 font-semibold text-primary hover:bg-primary/10 lg:min-h-7" aria-label="Ver publicación de origen">Ver <ExternalLink className="size-3.5" aria-hidden="true" /></button>
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
