@@ -41,3 +41,34 @@ export function parseAdReferral(value: unknown): AdReferral | null {
   if (!source_id && !source_url && !headline && !body && !ctwa_clid) return null;
   return {source_type: raw.source_type, source_id, source_url, headline, body, ctwa_clid, media_type};
 }
+
+/** Only one original attribution belongs to a conversation, even when Meta
+ * repeats the same referral on several inbound messages or in a fetched page. */
+export type AdOriginCandidate = {
+  id: string;
+  conversation_id: string;
+  sender_type: string;
+  created_at: string;
+  ad_referral?: unknown;
+};
+export type ConversationAdOrigin = { id: string; created_at: string; referral: AdReferral };
+
+export function selectConversationAdOrigin(
+  conversationId: string,
+  messages: readonly AdOriginCandidate[],
+  saved?: AdOriginCandidate | null,
+): ConversationAdOrigin | null {
+  let first: ConversationAdOrigin | null = null;
+  function consider(row: AdOriginCandidate) {
+    if (row.conversation_id !== conversationId || row.sender_type !== "customer") return;
+    const referral = parseAdReferral(row.ad_referral);
+    if (!referral) return;
+    if (!first || row.created_at < first.created_at ||
+      (row.created_at === first.created_at && row.id < first.id)) {
+      first = { id: row.id, created_at: row.created_at, referral };
+    }
+  }
+  if (saved) consider(saved);
+  for (const row of messages) consider(row);
+  return first;
+}

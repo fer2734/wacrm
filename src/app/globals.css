@@ -315,6 +315,11 @@ html { font-size: var(--crm-desktop-font, 16px); }
   display: none !important;
 }
 
+/* The thread has a single publication-origin slot; suppress duplicate rows if repeated. */
+.crm-thread > .crm-ad-origin ~ .crm-ad-origin {
+  display: none !important;
+}
+
 /* WhatsApp private: scoped palette, preserving the shared CRM theme. */
 .wa-private {
  --background: #f0f2f5; --foreground: #111b21; --card: #ffffff; --card-foreground: #111b21;

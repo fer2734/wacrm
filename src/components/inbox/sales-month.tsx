@@ -1,11 +1,11 @@
 "use client";
-import {useCallback,useEffect,useState} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 import {useSharedResource} from "@/hooks/use-shared-resource";
 import {History,PhoneCall,Copy,Check} from "lucide-react";
 import {toast} from "sonner";
 import {useAuth} from "@/hooks/use-auth";
 import {createClient} from "@/lib/supabase/client";
-import {Dialog,DialogContent,DialogHeader,DialogTitle} from "@/components/ui/dialog";
+import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from "@/components/ui/dialog";
 export const names=["Nuevo","Sin Respuesta Inicial","Derivar - Sin respuesta","Contactado","Llamar más tarde","Propuesta enviada","Propuesta enviada - Sin respuesta","Interesado","Entrevista pactada","Próximo a cierre","Venta cerrada","Seguimiento futuro","No interesado"];
 export const refKey=(cid?:string|null,line?:string,chat?:string)=>cid?"c:"+cid:"p:"+line+":"+chat;
 export const query=(k:string,f="")=>typeof window==="undefined"?f:new URLSearchParams(location.search).get(k)??f;
@@ -41,19 +41,34 @@ export function MonthTag({m,s}:{m?:string;s?:string}){
 export function RegisterCallButton({k,disabled=false,withLabel=false,mobileLabel=false,className=""}:{k:string;disabled?:boolean;withLabel?:boolean;mobileLabel?:boolean;className?:string}){
  const {accountId}=useAuth();
  const [busy,setBusy]=useState(false);
+ const busyRef=useRef(false);
+ const [confirmation,setConfirmation]=useState<{accountId:string;key:string}|null>(null);
+ const open=!!confirmation&&confirmation.key===k&&confirmation.accountId===accountId&&!disabled;
  async function register(){
-  if(!accountId||disabled||busy||!confirm("¿Registrar un intento de contacto realizado hoy? Se cuenta un intento por día."))return;
-  setBusy(true);
+  if(!accountId||!open||disabled||busyRef.current)return;
+  busyRef.current=true;setBusy(true);
   try{
    const {error}=await createClient().rpc("valle_sales_event",{p_account:accountId,p_key:k,p_action:"attempt",p_month:null});
    if(error)throw error;
+   setConfirmation(null);
    window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
    window.dispatchEvent(new Event("wacrm:call-attempt-registered"));
    if(k.startsWith("p:"))window.dispatchEvent(new CustomEvent("wacrm:cache-change",{detail:{table:"private_wa_chats",linkedNumber:k.split(":")[1]}}));
    toast.success("Intento de hoy registrado");
-  }catch{toast.error("No se pudo registrar la llamada")}finally{setBusy(false)}
+  }catch{toast.error("No se pudo registrar la llamada")}finally{busyRef.current=false;setBusy(false)}
  }
- return <button type="button" disabled={disabled||busy} title="Registrar intento de contacto de hoy" aria-label="Registrar llamada" className={"inline-flex shrink-0 items-center justify-center rounded p-1 text-primary hover:bg-muted disabled:opacity-50 "+(withLabel?(mobileLabel?"h-7 gap-1 whitespace-nowrap border border-primary/30 px-1.5 text-[11px] font-medium ":"lg:h-7 lg:whitespace-nowrap lg:border lg:border-primary/30 lg:px-2 lg:text-[11px] lg:font-medium "):"")+className} onClick={()=>void register()}><PhoneCall size={15} className={withLabel&&!mobileLabel?"lg:hidden":"shrink-0"}/>{withLabel&&<span className={mobileLabel?"":"hidden lg:inline"}>{busy?"Guardando…":"Registrar Llamada"}</span>}</button>
+ return <>
+  <button type="button" disabled={disabled||busy||!accountId} title="Registrar intento de contacto de hoy" aria-label="Registrar llamada" className={"inline-flex min-h-[44px] min-w-[44px] shrink-0 touch-manipulation items-center justify-center rounded p-1 text-primary hover:bg-muted disabled:opacity-50 lg:min-h-0 lg:min-w-0 "+(withLabel?(mobileLabel?"h-7 gap-1 whitespace-nowrap border border-primary/30 px-1.5 text-[11px] font-medium ":"lg:h-7 lg:whitespace-nowrap lg:border lg:border-primary/30 lg:px-2 lg:text-[11px] lg:font-medium "):"")+className} onClick={event=>{event.stopPropagation();if(accountId&&!disabled&&!busyRef.current)setConfirmation({accountId,key:k});}}><PhoneCall size={15} className={withLabel&&!mobileLabel?"lg:hidden":"shrink-0"}/>{withLabel&&<span className={mobileLabel?"":"hidden lg:inline"}>{busy?"Guardando…":"Registrar Llamada"}</span>}</button>
+  <Dialog open={open} onOpenChange={value=>{if(!value&&!busyRef.current)setConfirmation(null);}}>
+   <DialogContent showCloseButton={!busy}>
+    <DialogHeader><DialogTitle>Registrar llamada</DialogTitle><DialogDescription>¿Registrar un intento de contacto realizado hoy? Se cuenta un intento por día.</DialogDescription></DialogHeader>
+    <DialogFooter>
+     <button type="button" disabled={busy} onClick={()=>setConfirmation(null)} className="min-h-[44px] touch-manipulation rounded-md border border-border px-4 py-2 font-medium disabled:opacity-50">Cancelar</button>
+     <button type="button" disabled={busy||!open} onClick={()=>void register()} className="min-h-[44px] touch-manipulation rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50">{busy?"Registrando…":"Confirmar"}</button>
+    </DialogFooter>
+   </DialogContent>
+  </Dialog>
+ </>
 }
 export function MonthEdit({k,m,disabled=false,showCall=true}:{k:string;m?:string;disabled?:boolean;showCall?:boolean}){
  const {accountId}=useAuth();const [busy,setBusy]=useState(false);const [history,setHistory]=useState<{month:string;by:string;when:string}[]|null>(null);
@@ -71,7 +86,7 @@ export function MonthEdit({k,m,disabled=false,showCall=true}:{k:string;m?:string
  return <span className="inline-flex max-w-full items-center gap-1 text-xs">
  <select disabled={disabled||busy} title="Mes de ingreso previsto" aria-label="Mes de ingreso previsto" className="h-7 min-w-0 rounded border bg-background px-1 text-[11px]" value={m||""} onChange={e=>void act("month",e.target.value)}><option value="">Mes de ingreso</option>{m&&!opts.includes(m)&&<option value={m} disabled>{monthName(m)}</option>}{opts.map(x=><option key={x} value={x}>{monthName(x)}</option>)}</select>
  <button type="button" disabled={disabled||busy} title="Historial del mes de ingreso" aria-label="Historial del mes de ingreso" className="shrink-0 p-1" onClick={()=>void act("history")}><History size={15}/></button>
- {showCall&&<RegisterCallButton k={k} disabled={disabled||busy}/>}
+ {showCall&&<RegisterCallButton key={k} k={k} disabled={disabled||busy}/>}
  <Dialog open={!!history} onOpenChange={v=>{if(!v)setHistory(null)}}><DialogContent><DialogHeader><DialogTitle>Historial del mes de ingreso</DialogTitle></DialogHeader><div className="max-h-[60vh] overflow-auto text-sm">{history?.length?history.map((h,n)=><div className="py-2 border-b" key={n}><b>{monthName(h.month)}</b> · {h.by} · {new Date(h.when).toLocaleString("es-AR")}</div>):"Sin cambios registrados"}</div></DialogContent></Dialog></span>
 }
 export function CopyPhone({phone}:{phone:string}){
