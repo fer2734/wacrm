@@ -1,5 +1,5 @@
 "use client";
-import {MonthFilter,MonthTag,useMonths,refKey,query,matchesMonth} from "@/components/inbox/sales-month";
+import {MonthFilter,MonthTag,useMonths,refKey,query,matchesMonth,monthName} from "@/components/inbox/sales-month";
 import {ChatOrder,compareDate} from "@/components/inbox/chat-order";
 import {readSharedList} from "@/lib/supabase/shared-list-cache";
 import { displayLocalPhone } from '@/lib/whatsapp/phone-utils';
@@ -21,7 +21,7 @@ import {
 } from "@/lib/inbox/conversations";
 import { cn } from "@/lib/utils";
 import type { Conversation, Tag } from "@/types";
-import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter } from "lucide-react";
+import { Search, ChevronDown, X, Archive, ArchiveRestore, Copy, ListFilter, Download } from "lucide-react";
 import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS} from "@/components/inbox/chat-list-content";
 import {useListAgenda} from "@/lib/agenda/use-list-agenda";
 import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
@@ -39,6 +39,8 @@ import { ContactForm } from "@/components/contacts/contact-form";
 import { useCan } from "@/hooks/use-can";
 import { useRouter } from "next/navigation";
 import { InboxStageScrollArea } from "@/components/inbox/inbox-stage-scroll-area";
+import { inboxScope, inboxDisplayName, makeInboxCsv } from "@/lib/inbox/inbox-export";
+import { chatDay } from "@/lib/whatsapp-display";
 
 interface ConversationListProps {
   activeConversationId: string | null;
@@ -77,6 +79,7 @@ export function ConversationList({
   const {aliases}=useContactAliases();
   const {user, accountId, canManageMembers, accountRole} = useAuth();
   const monthMap=useMonths();
+  const exportIdentity=JSON.stringify([accountId,user?.id,accountRole]);
   const [month,setMonth]=useState("all");
   const [stageFilter, setStageFilter] = useState("all");
   const [assigneeFilter, setAssigneeFilter] = useState("all");
@@ -99,6 +102,8 @@ export function ConversationList({
   const [newContactOpen, setNewContactOpen] = useState(false);
   const [archivedIds, setArchivedIds] = useState<Set<string>>(new Set());
   const [archivesLoaded, setArchivesLoaded] = useState(false);
+  const [archivesError, setArchivesError] = useState(false);
+  const [archivesIdentity,setArchivesIdentity]=useState("");
   const [showArchives, setShowArchives] = useState(false);
   const [menuConversation, setMenuConversation] = useState<Conversation | null>(null);
   const [agendaContact,setAgendaContact]=useState<{id:string;name?:string|null;phone?:string|null}|null>(null);
@@ -135,12 +140,18 @@ export function ConversationList({
       if(running){rerun=true;return;}
       running=true;
       try{
-        const {data,error}=await createClient().from("conversation_archives").select("conversation_id")
-          .eq("user_id",user.id).eq("account_id",accountId).abortSignal(controller.signal);
+        const db=createClient();
+        const rows=await fetchCountedPages<{conversation_id:string}>((from,to,count)=>
+          db.from("conversation_archives").select("conversation_id",count?{count:"exact"}:undefined)
+            .eq("user_id",user.id).eq("account_id",accountId).order("conversation_id")
+            .range(from,to).abortSignal(controller.signal));
         if(cancelled)return;
-        if(error){if(initial)toast.error("No se pudieron cargar los chats archivados");}
-        else setArchivedIds(new Set((data??[]).map(row=>row.conversation_id)));
+        setArchivedIds(new Set(rows.map(row=>row.conversation_id)));
+        setArchivesError(false);
+        setArchivesIdentity(JSON.stringify([accountId,user.id]));
         setArchivesLoaded(true);initial=false;
+      }catch{
+        if(!cancelled){setArchivesError(true);setArchivesLoaded(true);if(initial)toast.error("No se pudieron cargar los chats archivados");initial=false;}
       }finally{
         running=false;
         if(rerun&&!cancelled){rerun=false;schedule();}
@@ -216,6 +227,9 @@ export function ConversationList({
     return () => window.clearInterval(id);
   }, [paused]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(false);
+  const [listIdentity,setListIdentity]=useState("");
+  const [stageIdentity,setStageIdentity]=useState("");
 
   // Sales stages are persisted on the opportunity (deals.stage_id), not
   // on a device. Fetch them in bulk so every visible chat has one label.
@@ -276,6 +290,7 @@ export function ConversationList({
         });
         setStageOptions(previous => JSON.stringify(previous) === JSON.stringify(stages) ? previous : stages);
         setStageReady(true);
+        setStageIdentity(JSON.stringify([accountId,user.id,accountRole,conversationIdsKey]));
         setStageError(false);failures=0;
       } catch (error) {
         if (cancelled || version !== request) return;
@@ -367,9 +382,12 @@ export function ConversationList({
         }
         if(cancelled)return;
         onConversationsLoadedRef.current(rows);
+        setListError(false);
+        setListIdentity(JSON.stringify([accountId,user.id,accountRole]));
         setLoading(false);
       } catch(error) {
         if(cancelled)return;
+        setListError(true);
         console.error("Failed to fetch conversations:",error);
         toast.error("No se pudieron actualizar las conversaciones. Volvé a intentar.");
       }
@@ -428,9 +446,14 @@ export function ConversationList({
    const id=setTimeout(()=>{const u=new URL(location.href);for(const [k,v] of Object.entries({stage:stageFilter,seller:assigneeFilter,month,order,q:search}))u.searchParams.set(k,v);history.replaceState(history.state,"",u)},250);
    return()=>clearTimeout(id);
   },[stageFilter,assigneeFilter,month,order,search]);
+  const scoped = useMemo(() => inboxScope(conversations,accountRole,user?.id,archivedIds,showArchives),
+    [conversations,accountRole,user?.id,archivedIds,showArchives]);
+  const byInboxOrder = useCallback((a:Conversation,b:Conversation)=>
+    compareDate(order,order.startsWith("stage")?salesStages[a.id]?.reviewedAt:a.first_inbound_at,
+      order.startsWith("stage")?salesStages[b.id]?.reviewedAt:b.first_inbound_at)
+      ||activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id),[order,salesStages]);
   const filtered = useMemo(() => {
-    let result = conversations;
-    if(accountRole==="agent") result=result.filter(c=>c.assigned_agent_id===user?.id);
+    let result = scoped;
     result=result.filter(c=>matchesMonth(month,monthMap[refKey(c.contact_id)])&&matchesSalesFilters(salesStages[c.id]?.id,c.assigned_agent_id,stageFilter,canManageMembers?assigneeFilter:"all"));
 
     // Contact-based filters (tags via OR logic, exact company match).
@@ -453,8 +476,8 @@ export function ConversationList({
       });
     }
 
-    return result.filter(conv => (showArchives ? archivedIds.has(conv.id) : !archivedIds.has(conv.id))).sort((a,b)=>compareDate(order,order.startsWith("stage")?salesStages[a.id]?.reviewedAt:a.first_inbound_at,order.startsWith("stage")?salesStages[b.id]?.reviewedAt:b.first_inbound_at)||activityMillis(b)-activityMillis(a)||a.id.localeCompare(b.id));
-  }, [conversations, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, archivedIds, showArchives,order,monthMap,month,accountRole,user?.id,salesStages,stageFilter,assigneeFilter,canManageMembers]);
+    return result.sort(byInboxOrder);
+  }, [scoped, searchQuery, summaryMatches, selectedTagIds, selectedCompany, aliases, byInboxOrder,monthMap,month,salesStages,stageFilter,assigneeFilter,canManageMembers]);
 
   const orderedIds = useMemo(() => filtered.map(conv => conv.id), [filtered]);
   const scrollFilterKey = JSON.stringify([accountId, user?.id, stageFilter, assigneeFilter, month, showArchives, searchQuery, selectedTagIds, selectedCompany]);
@@ -483,6 +506,36 @@ export function ConversationList({
   useEffect(()=>{selectRef.current=onSelect;},[onSelect]);
   const handleSelect=useCallback((conv:Conversation)=>selectRef.current(conv),[]);
   const unknownName=t("unknown"),unassignedLabel=t("filterUnassigned");
+  const exportReady=!!accountId&&!!user?.id&&!!accountRole&&!loading&&!listError&&archivesLoaded&&!archivesError&&stageReady&&!stageError&&!archiveBusy&&listIdentity===exportIdentity&&archivesIdentity===JSON.stringify([accountId,user?.id])&&stageIdentity===JSON.stringify([accountId,user?.id,accountRole,conversationIdsKey]);
+  const filteredExportReady=exportReady&&(!summarySearchKey||!!summaryMatches&&!summaryMatches.error);
+  function exportChats(all:boolean){
+    if(!(all?exportReady:filteredExportReady))return;
+    const rows=all?[...scoped].sort(byInboxOrder):filtered;
+    if(!rows.length){toast.info("No hay chats para exportar");return;}
+    try{
+      const csv=makeInboxCsv(rows.map(conv=>{
+        const stage=salesStages[conv.id], entryMonth=monthMap[refKey(conv.contact_id)];
+        return {
+          name:inboxDisplayName(conv,conv.contact?.id?aliases[conv.contact.id]:undefined,unknownName),
+          phone:displayPhone(conv.contact?.phone),
+          stage:stage?.name??"Sin estado",stageAt:stage?.reviewedAt,
+          month:entryMonth?monthName(entryMonth):"",
+          advisor:canManageMembers?(conv.assigned_agent_id?assigneeNames[conv.assigned_agent_id]||"Asesor asignado":"Sin asignar"):undefined,
+          agendaAt:conv.assigned_agent_id&&conv.contact_id?agenda.assignedContacts[conv.assigned_agent_id+":"+conv.contact_id]:undefined,
+          unread:conv.unread_count,
+          derived:!!conv.assigned_at&&conv.private_derivation_at===conv.assigned_at,
+        };
+      }),canManageMembers,now);
+      const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+      const link=document.createElement("a");
+      link.href=url;
+      link.download="valle-"+(showArchives?"archivados":"bandeja")+(all?"-completa":"-filtrada")+"-"+chatDay(new Date().toISOString())+".csv";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }catch{toast.error("No se pudo generar el archivo");}
+  }
 
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
@@ -665,7 +718,18 @@ export function ConversationList({
           every conversation instead of shrinking to the remaining
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
-      <div className="shrink-0 border-b border-border px-3 py-1.5 lg:py-0.5 text-xs font-medium text-muted-foreground">{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1 lg:py-0.5 text-xs font-medium text-muted-foreground">
+        <span>{loading || !archivesLoaded ? "Cargando conversaciones…" : <><span className="font-semibold tabular-nums text-foreground">{filtered.length.toLocaleString("es-AR")}</span> {filtered.length===1?"conversación":"conversaciones"}</>}</span>
+        <DropdownMenu>
+          <DropdownMenuTrigger disabled={!exportReady||!scoped.length} title={exportReady?"Exportar chats a Excel (CSV)":"Esperá a que se cargue el listado y las etapas"} className="inline-flex min-h-8 lg:min-h-7 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-primary hover:bg-muted disabled:opacity-50">
+            <Download className="size-3.5" aria-hidden="true"/> Exportar <ChevronDown className="size-3" aria-hidden="true"/>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-64">
+            <DropdownMenuItem onClick={()=>exportChats(true)}>Toda {showArchives?"la lista de archivados":"la bandeja"} ({scoped.length.toLocaleString("es-AR")})</DropdownMenuItem>
+            <DropdownMenuItem disabled={!filteredExportReady||!filtered.length} onClick={()=>exportChats(false)}>Listado actual ({filtered.length.toLocaleString("es-AR")})</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
       <InboxStageScrollArea ids={orderedIds} order={order} filterKey={scrollFilterKey}
         activeId={activeConversationId} activeStageAt={activeConversationId ? salesStages[activeConversationId]?.reviewedAt ?? null : null}>
         {loading || !archivesLoaded ? (
@@ -748,7 +812,7 @@ const ConversationItem=memo(function ConversationItem({month,
   alias,unknownName,unassignedLabel,now,
 }: ConversationItemProps) {
   const contact = conversation.contact;
-  const displayName = displayPhone(alias || contact?.name || contact?.phone) || unknownName;
+  const displayName = inboxDisplayName(conversation,alias,unknownName);
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consumedRef = useRef(false);
