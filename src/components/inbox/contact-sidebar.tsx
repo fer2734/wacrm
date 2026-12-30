@@ -1,6 +1,7 @@
 "use client";
 
 import { NoteContent } from "./note-content";
+import { AssignmentHistory } from "./assignment-history";
 import { BotIntakeSummary } from "./bot-intake-summary";
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
@@ -17,11 +18,12 @@ import { TaskEditor, taskTitle, type AgendaTask } from "@/components/agenda/task
 import { agendaPhone } from "@/lib/agenda/use-list-agenda";
 type ClientTask = AgendaTask & { user_id: string };
 
-export function ContactSidebar({ contact, conversationId }: { contact: Contact | null; conversationId?: string }) {
-  return contact ? <ContactDetails key={contact.id + ":" + (conversationId ?? "")} contact={contact} conversationId={conversationId} /> : null;
+type SidebarProps = {conversationId?:string; assignedAgentId?:string|null; assignedAt?:string|null};
+export function ContactSidebar({ contact, ...props }: {contact:Contact|null} & SidebarProps) {
+  return contact ? <ContactDetails key={contact.id + ":" + (props.conversationId ?? "")} contact={contact} {...props} /> : null;
 }
 
-function ContactDetails({ contact, conversationId }: { contact: Contact; conversationId?: string }) {
+function ContactDetails({ contact, conversationId, assignedAgentId, assignedAt }: {contact:Contact} & SidebarProps) {
   const { user, accountId, canManageMembers } = useAuth();
   const { notes, loading: notesLoading } = useContactNotes(contact.id);
   const draft = useNoteDraft(accountId, user?.id, contact.id);
@@ -92,6 +94,7 @@ function ContactDetails({ contact, conversationId }: { contact: Contact; convers
 
   return <aside className="contact-detail-panel flex h-full w-full min-w-0 flex-col overflow-y-auto overflow-x-hidden border-l border-border bg-card p-2 text-xs">
     <h3 className="mb-2 shrink-0 font-semibold">Seguimiento del cliente</h3>
+    <AssignmentHistory contactId={contact.id} assignedAgentId={assignedAgentId} assignedAt={assignedAt} />
     {conversationId && <div className="mb-2 min-w-0 shrink-0 rounded-lg border border-border"><BotIntakeSummary key={conversationId} conversationId={conversationId} contactId={contact.id} /></div>}
     <section className="min-w-0 shrink-0 rounded-lg border border-primary/30 bg-primary/[0.04] p-2" aria-label="Notas del cliente">
       <h4 className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><StickyNote className="size-4 shrink-0 text-primary" aria-hidden="true" /> Notas ({notes.length})</h4>
@@ -128,11 +131,11 @@ const historyDate=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/S
 const historyTime=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/Salta',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function StageHistory({contactId}:{contactId:string}){
  const {accountId,user,accountRole}=useAuth();
- const load=useCallback(async(signal:AbortSignal)=>{const {data,error}=await createClient().from('contact_stage_history').select('id,previous_stage,new_stage,changed_at,event_type,actor_name').eq('account_id',accountId!).eq('contact_id',contactId).order('changed_at',{ascending:false}).order('id',{ascending:false}).limit(50).abortSignal(signal);if(error)throw error;return (data??[]) as StageHistoryRow[]},[accountId,contactId]);
+ const load=useCallback(async(signal:AbortSignal)=>{const {data,error}=await createClient().from('contact_stage_history').select('id,previous_stage,new_stage,changed_at,event_type,actor_name').eq('account_id',accountId!).eq('contact_id',contactId).eq('event_type','stage').order('changed_at',{ascending:false}).order('id',{ascending:false}).limit(50).abortSignal(signal);if(error)throw error;return (data??[]) as StageHistoryRow[]},[accountId,contactId]);
  const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['history',accountId,user.id,accountRole,contactId]):'',load,events:['wacrm:sales-stage-changed'],tables:['contact_stage_history'],interval:120000});
  const rows=r.data??null,failed=!r.loading&&!rows;
- return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Historial de estados y derivaciones">
- <h4 className="mb-1 text-xs font-semibold">Historial de estados y derivaciones</h4>
+ return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Historial de estados">
+ <h4 className="mb-1 text-xs font-semibold">Historial de estados</h4>
  {failed&&<p className="text-[10px] text-muted-foreground">No se pudo actualizar el historial.</p>}
  {!rows&&!failed&&<p className="text-[10px] text-muted-foreground">Cargando…</p>}
  {rows?.length===0&&<p className="text-[10px] text-muted-foreground">Todavía no hay cambios registrados.</p>}

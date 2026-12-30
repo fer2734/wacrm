@@ -642,8 +642,8 @@ function InboxPageInner() {
         setResyncToken(n=>n+1);
         return;
       }
-      setConversations(prev=>prev.map(c=>c.id===conversationId?{...c,assigned_agent_id:assignedAgentId??undefined}:c));
-      if(activeConversation?.id===conversationId)setActiveConversation(prev=>prev?{...prev,assigned_agent_id:assignedAgentId??undefined}:prev);
+      setConversations(prev=>prev.map(c=>c.id===conversationId?{...c,assigned_agent_id:assignedAgentId??undefined,assigned_at:null}:c));
+      if(activeConversation?.id===conversationId)setActiveConversation(prev=>prev?{...prev,assigned_agent_id:assignedAgentId??undefined,assigned_at:null}:prev);
       setResyncToken(n=>n+1);
       window.dispatchEvent(new Event("wacrm:sales-stage-changed"));
     },
@@ -739,7 +739,7 @@ function InboxPageInner() {
           <>
             <PaneDivider side="details" width={detailsWidth} min={minDetails} max={detailsMax} onResize={v=>resizePane("details",v)} />
             <div className="hidden h-full min-w-0 shrink-0 lg:block lg:w-[var(--inbox-details-width)]">
-              <ContactSidebar contact={activeContact} conversationId={activeConversation?.id} />
+              <ContactSidebar contact={activeContact} conversationId={activeConversation?.id} assignedAgentId={activeConversation?.assigned_agent_id} assignedAt={activeConversation?.assigned_at} />
             </div>
           </>
         )}

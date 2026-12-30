@@ -5,6 +5,8 @@ import {useContactAliases} from "@/hooks/use-contact-aliases";
 
 import { ConversationStage } from "./conversation-stage";
 import {NoteContent} from "./note-content";
+import { AssignmentHistory } from "./assignment-history";
+import { eligibleManualAssignees, manualAssigneeLabel } from "@/lib/inbox/assignment-history";
 import { ConversationNotes } from "./conversation-notes";
 import { BotIntakeSummary } from "./bot-intake-summary";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -941,7 +943,7 @@ export function MessageThread({
     async (agentId: string | null) => {
       if (!conversation) return;
 
-      if (assignBusy || (!canManageMembers && (!canTransferOwn || !agentId || agentId===user?.id))) return;
+      if (agentId === (conversation.assigned_agent_id ?? null) || assignBusy || (!canManageMembers && (!canTransferOwn || !agentId || agentId===user?.id))) return;
       if (!canManageMembers && !window.confirm("¿Reasignar este cliente al asesor seleccionado? Dejará de estar en tu bandeja.")) return;
       setAssignBusy(true);
       try {
@@ -949,6 +951,7 @@ export function MessageThread({
         if(error||data!==agentId)throw error??new Error("Transferencia rechazada");
         toast.success(agentId?"Cliente reasignado":"Cliente sin asignar");
         onAssignChange(conversation.id,agentId);
+        window.dispatchEvent(new Event("wacrm:assignment-changed"));
       } catch {
         toast.error(t("assignmentUpdateFailed"));
         setProfilesVersion(v=>v+1);
@@ -957,7 +960,7 @@ export function MessageThread({
     [conversation, onAssignChange, t, assignBusy, canManageMembers, canTransferOwn, user?.id],
   );
 
-  const eligibleAssignees=profiles.filter(p=>p.account_role==="agent"&&(canManageMembers||p.user_id!==user?.id));
+  const eligibleAssignees=eligibleManualAssignees(profiles,canManageMembers,user?.id);
 
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the
@@ -985,7 +988,7 @@ export function MessageThread({
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);
   const assignLabel = assignedAgentId
-    ? (currentAssignee?.full_name ?? t("assigned"))
+    ? manualAssigneeLabel(currentAssignee)
     : t("assign");
 
   return (
@@ -1126,7 +1129,7 @@ export function MessageThread({
                         className="mr-2"
                       />
                       <span className="flex-1">
-                        {p.full_name}
+                        {manualAssigneeLabel(p)}
                         {p.user_id === user?.id ? t("me") : ""}
                       </span>
                       {isSelected && <Check className="ml-2 h-3 w-3" />}
@@ -1156,6 +1159,7 @@ export function MessageThread({
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <div className="crm-conversation-toolbar flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <AssignmentHistory key={conversation.id} contactId={contact.id} assignedAgentId={assignedAgentId} assignedAt={conversation.assigned_at} mobile />
         <ConversationStage contactId={contact.id} key={conversation.id} conversationId={conversation.id} reviewEnabled={!!conversation.assigned_agent_id && (canManageMembers || conversation.assigned_agent_id===user?.id)} />
         <ConversationNotes key={contact.id} contactId={contact.id} onNotesChange={setThreadNotes}
           infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-foreground hover:bg-muted aria-expanded:border-primary/30 aria-expanded:bg-primary/10 aria-expanded:text-primary"><ClipboardList className="size-3.5 shrink-0"/>Resumen Bot <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}
