@@ -17,6 +17,7 @@ import {createClient} from "@/lib/supabase/client";
 import {useAuth} from "@/hooks/use-auth";
 import {chatDay,chatTime,chatDateSeparator,fullChatDate,stageTone,messagePreview} from "@/lib/whatsapp-display";
 import {ChatListContent,ChatListStage,CHAT_LIST_ROW_CLASS} from "@/components/inbox/chat-list-content";
+import {mergePrivateMessageChanges} from "@/lib/private-wa/message-window";
 import {PRIVATE_INTERNAL_KINDS_FILTER} from "@/lib/private-wa/internal-events";
 import {useListAgenda,agendaPhone} from "@/lib/agenda/use-list-agenda";
 import {NoteContent,formatNote} from "@/components/inbox/note-content";
@@ -191,6 +192,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  const {accountId,user,canManageMembers}=useAuth();const db=useMemo(()=>createClient(),[]);
  const [newChatOpen,setNewChatOpen]=useState(false),[newPhone,setNewPhone]=useState(""),[newText,setNewText]=useState(""),[newSending,setNewSending]=useState(false);
  const [chatLoadError,setChatLoadError]=useState(false),[messageLoadError,setMessageLoadError]=useState(false);
+ const loadedMessageWindow=useRef("");
  const chatLoadingRef=useRef(false),messageLoadingRef=useRef<{key:string;controller:AbortController}|null>(null);
  const [status,setStatus]=useState<Status>({}),[linked,setLinked]=useState(inbox.linked_number||""),[chats,setChats]=useState<Chat[]>([]),[selected,setSelected]=useState(""),[messages,setMessages]=useState<Msg[]>([]);
  const [search,setSearch]=useState(""),[archived,setArchived]=useState(false),[linkOpen,setLinkOpen]=useState(false),[phone,setPhone]=useState(inbox.linked_number||""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[text,setText]=useState(""),[noteMode,setNoteMode]=useState(false),[note,setNote]=useState(""),[summaryOpen,setSummaryOpen]=useState(false),[notesOpen,setNotesOpen]=useState(false),[editing,setEditing]=useState(false),[alias,setAlias]=useState(""),[limit,setLimit]=useState(60),[now,setNow]=useState(Date.now()),[recording,setRecording]=useState(false),[recorded,setRecorded]=useState<Blob|null>(null),[recordUrl,setRecordUrl]=useState("");
@@ -270,17 +272,43 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
   const {data,error}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:selected}).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(limit).abortSignal(request.controller.signal);
   if(error)throw error;
   const next=((data??[]) as Msg[]).reverse();
-  if(!request.controller.signal.aborted&&currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
+  if(!request.controller.signal.aborted&&currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){loadedMessageWindow.current=key;setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
  }catch{if(!request.controller.signal.aborted&&currentChatRef.current===selected)setMessageLoadError(true);}finally{if(messageLoadingRef.current===request)messageLoadingRef.current=null;}},[db,selected,linked,accountId,user?.id,scope,limit]);
  useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,(!connected&&(!linked||linkOpen||needsLink||recovering))?2500:15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus,connected,linked,linkOpen,needsLink,recovering]);
  useEffect(()=>{void loadChats();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"){setNow(Date.now());if(!navigationLive()||++tick%8===0)void loadChats();}},15000);return()=>clearInterval(id);},[loadChats]);
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);
  useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},120000);return()=>clearInterval(id);},[loadNotes]);
- useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%4===0))void fetchMessages();},15000);return()=>{live=false;messageLoadingRef.current?.controller.abort();messageLoadingRef.current=null;clearInterval(id);};},[loadMessages]);
+ useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%12===0)){if(navigationLive())invalidateNavigationCache("private_wa_messages",{chatId:selected,linkedNumber:linked});void fetchMessages();}},15000);return()=>{live=false;messageLoadingRef.current?.controller.abort();messageLoadingRef.current=null;clearInterval(id);};},[loadMessages,selected,linked]);
  useEffect(()=>{
  let disposed=false;const versions=new Map<string,number>();let chatRefresh:ReturnType<typeof setTimeout>|undefined,messageRefresh:ReturnType<typeof setTimeout>|undefined,crmRefresh:ReturnType<typeof setTimeout>|undefined;
  const queueChats=()=>{if(disposed||chatRefresh)return;chatRefresh=setTimeout(()=>{chatRefresh=undefined;if(chatLoadingRef.current){queueChats();return;}void loadChats();},500);};
- const queueMessages=()=>{if(disposed||messageRefresh)return;messageRefresh=setTimeout(()=>{messageRefresh=undefined;if(messageLoadingRef.current){queueMessages();return;}void loadMessages();},500);};
+ const changedMessageIds=new Set<string>();let fullMessageRefresh=false;
+ const queueMessages=(messageId?:string)=>{
+  if(disposed||!selected)return;
+  if(messageId)changedMessageIds.add(messageId);else fullMessageRefresh=true;
+  if(messageRefresh)return;
+  messageRefresh=setTimeout(async()=>{
+   messageRefresh=undefined;
+   if(disposed)return;
+   if(messageLoadingRef.current){queueMessages(changedMessageIds.values().next().value);return;}
+   const key=JSON.stringify([accountId,user?.id,linked,selected,limit]);
+   const ids=[...changedMessageIds];changedMessageIds.clear();
+   const full=fullMessageRefresh;fullMessageRefresh=false;
+   if(full||!navigationLive()||loadedMessageWindow.current!==key||!ids.length||ids.length>100){void loadMessages();return;}
+   // Broadcasts carry only identity. Re-read changed rows under RLS, not the whole chat.
+   const activeChat=selected;
+   const request={key:"delta:"+key,controller:new AbortController()};messageLoadingRef.current=request;
+   const generation=cacheGeneration();
+   try{
+    const {data,error}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:activeChat}).in("message_id",ids).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).abortSignal(request.controller.signal);
+    if(error)throw error;
+    if(!disposed&&!request.controller.signal.aborted&&currentChatRef.current===activeChat&&linkedRef.current===linked&&generation===cacheGeneration()){
+     setMessages(old=>mergePrivateMessageChanges(old,ids,(data??[]) as Msg[],limit));
+    }
+   }catch{if(!disposed&&!request.controller.signal.aborted)queueMessages();}
+   finally{if(messageLoadingRef.current===request)messageLoadingRef.current=null;}
+  },500);
+ };
  const queueCrm=()=>{if(disposed||crmRefresh)return;crmRefresh=setTimeout(()=>{crmRefresh=undefined;if(crmMatchesRunning.current){queueCrm();return;}void loadCrmMatches();void loadCrmDetail();},2500);};
  const changed=(event:Event)=>{
   const c=(event as CustomEvent).detail,t=c?.table;
@@ -294,7 +322,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
   }
   if(t==="private_wa_messages"&&(!c.chatId||c.chatId===currentChatRef.current)){
    if(c.op==="DELETE"&&c.messageId)setMessages(old=>old.filter(row=>row.message_id!==c.messageId));
-   queueMessages();
+   queueMessages(c.chatId===selected&&typeof c.messageId==="string"&&c.messageId?c.messageId:undefined);
   }
   if(t==="private_wa_notes"&&(!c.chatId||c.chatId===currentChatRef.current)){
    if(!c.rowId||!c.chatId)void loadNotes();
@@ -303,11 +331,11 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
     else void(async()=>{try{const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:chat}).eq("id",id).maybeSingle();if(disposed||versions.get(key)!==v||currentChatRef.current!==chat||linkedRef.current!==linked)return;if(error)throw error;setPrivateNotes(old=>{const next=old.filter(row=>row.id!==id);if(data)next.push(data as PrivateNote);return next.sort((a,b)=>b.created_at.localeCompare(a.created_at));});}catch{if(!disposed&&currentChatRef.current===chat)void loadNotes();}})();
    }
   }
-  if(["contacts","conversations","deals","contact_stage_history"].includes(t))queueCrm();
+  if(["contacts","conversations","deals","contact_stage_history","contact_notes","flow_runs"].includes(t)||(t==="conversation_row"&&c.structural))queueCrm();
  };
  window.addEventListener("wacrm:cache-change",changed);
  return()=>{disposed=true;if(chatRefresh)clearTimeout(chatRefresh);if(messageRefresh)clearTimeout(messageRefresh);if(crmRefresh)clearTimeout(crmRefresh);window.removeEventListener("wacrm:cache-change",changed);};
- },[db,scope,linked,chatsReady,limit,loadChats,loadMessages,loadNotes,loadCrmMatches,loadCrmDetail]);
+ },[db,scope,accountId,user?.id,selected,linked,chatsReady,limit,loadChats,loadMessages,loadNotes,loadCrmMatches,loadCrmDetail]);
  useEffect(()=>{setSelected("");setMessages([]);setChats([]);setChatsReady(false);setCrmMatches({});setCrmMatchesReady(false);},[linked]);
  useEffect(()=>{const onBack=()=>{setSelected("");setMessages([]);};window.addEventListener("popstate",onBack);return()=>window.removeEventListener("popstate",onBack);},[]);
  useEffect(()=>{if(!selected&&listScroll.current)listScroll.current.scrollTop=listTop.current;},[selected]);

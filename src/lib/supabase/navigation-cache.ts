@@ -184,7 +184,7 @@ async function fetchNavigation(input:RequestInfo|URL,init:RequestInit|undefined,
    // the same read still needed by another screen. No unlimited network wait.
    const rawResponse=await gate.run(lane,()=>fetch(input,{...init,cache:"no-store",signal:readTimeoutSignal(20000)}));
    const body=await rawResponse.arrayBuffer();
-   const value:Saved={url:url.href,body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+(resource==="contact_stage_history"||resource==="rpc_valle_call_history"?HISTORY_TTL:detailRead?15000:TTL),resource};
+   const value:Saved={url:url.href,body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+(resource==="contact_stage_history"||resource==="rpc_valle_call_history"||scopedGeneral||scopedPrivate?HISTORY_TTL:detailRead?15000:TTL),resource};
    if(!freshRead&&rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch&&revision===(revisions.get(resource)??0))add(key,value);
    return value;
   })();
