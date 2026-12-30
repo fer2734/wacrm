@@ -24,7 +24,7 @@ export function ContactSidebar({ contact, ...props }: {contact:Contact|null} & S
 }
 
 function ContactDetails({ contact, conversationId, assignedAgentId, assignedAt }: {contact:Contact} & SidebarProps) {
-  const { user, accountId, canManageMembers } = useAuth();
+  const { user, accountId, accountRole, canManageMembers } = useAuth();
   const { notes, loading: notesLoading } = useContactNotes(contact.id);
   const draft = useNoteDraft(accountId, user?.id, contact.id);
   const note = draft.value ?? "";
@@ -46,7 +46,7 @@ function ContactDetails({ contact, conversationId, assignedAgentId, assignedAt }
     if (error) throw error;
     return (data ?? []) as ClientTask[];
   }, [accountId, contact.id, phone, userId, canManageMembers]);
-  const agenda = useSharedResource({ key: accountId && userId ? JSON.stringify(["client-agenda", accountId, userId, canManageMembers, contact.id, phone]) : "", load: loadTasks, events: ["wacrm-agenda-changed"], tables: ["agenda_row", "advisor_tasks"], interval: 120000 });
+  const agenda = useSharedResource({ key: accountId && userId && accountRole ? JSON.stringify(["client-agenda", accountId, userId, accountRole, canManageMembers, contact.id, phone]) : "", load: loadTasks, events: ["wacrm-agenda-changed"], tables: ["agenda_row", "advisor_tasks"], interval: 120000, retain:true });
   const pending = (agenda.data ?? []).filter(task => !task.completed);
   const completed = (agenda.data ?? []).filter(task => task.completed);
 

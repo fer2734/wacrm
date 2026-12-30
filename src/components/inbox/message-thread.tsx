@@ -14,7 +14,8 @@ import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { invalidateNavigationCache } from "@/lib/supabase/navigation-cache";
+import { invalidateNavigationCache,getInboxThread,inboxThreadStamp,inboxThreadRevision,saveInboxThread } from "@/lib/supabase/navigation-cache";
+import { THREAD_PAGE_SIZE,resolveThreadDelta,ThreadAccessError } from "@/lib/inbox/thread-window";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
@@ -95,7 +96,7 @@ import {
   newTempMessageId,
 } from "@/lib/inbox/optimistic-messages";
 
-const MESSAGE_PAGE_SIZE = 80;
+const MESSAGE_PAGE_SIZE = THREAD_PAGE_SIZE;
 // This CRM tracks sales while advisors answer via their own WhatsApp numbers.
 const USE_PERSONAL_WHATSAPP_ONLY = false;
 
@@ -109,8 +110,8 @@ interface MessageThreadProps {
   conversation: Conversation | null;
   contact: Contact | null;
   messages: Message[];
-  onMessagesLoaded: (messages: Message[], conversationId: string) => void;
-  onOlderMessagesLoaded?: (messages: Message[]) => void;
+  onMessagesLoaded: (messages: Message[], conversationId: string, removedIds?: string[], denied?: boolean) => void;
+  onOlderMessagesLoaded?: (messages: Message[], conversationId: string) => void;
   onNewMessage: (message: Message) => void;
   onUpdateMessage: (id: string, updates: Partial<Message>) => void;
   onStatusChange: (conversationId: string, status: ConversationStatus) => void;
@@ -360,7 +361,8 @@ export function MessageThread({
   useEffect(() => {
     if (!conversationId||!accountId||!user?.id||!accountRole) return;
 
-    if(lastMessageResync.current.resyncToken!==resyncToken||lastMessageResync.current.retryThread!==retryThread){
+    const forced=lastMessageResync.current.resyncToken!==resyncToken||lastMessageResync.current.retryThread!==retryThread;
+    if(forced){
       invalidateNavigationCache("messages",{conversationId});
       lastMessageResync.current={resyncToken,retryThread};
     }
@@ -369,6 +371,15 @@ export function MessageThread({
     const controller = new AbortController();
 
     (async () => {
+      const cached=getInboxThread(conversationId);
+      if(cached){
+        setOlderPages({conversationId,hasOlder:cached.messages.length===MESSAGE_PAGE_SIZE});
+        fetchedConversationRef.current=conversationId;
+        setLoadedThread(conversationId);
+        onMessagesLoadedRef.current(cached.messages,conversationId);
+        setLoading(false);
+        if(!cached.dirty&&!forced){setFailedThread(null);return;}
+      }
       if (fetchedConversationRef.current !== conversationId) setLoading(true);
       setFailedThread(null);
       try{
@@ -378,20 +389,36 @@ export function MessageThread({
           controller.signal.addEventListener("abort",cancel,{once:true});
           const timeout=setTimeout(cancel,20000);
           try{
-            const {data,error}=await supabase.from("messages").select("*")
-              .eq("conversation_id",conversationId)
-              .order("created_at",{ascending:false}).order("id",{ascending:false})
-              .limit(MESSAGE_PAGE_SIZE).abortSignal(request.signal);
+            const stamp=inboxThreadStamp(),revision=inboxThreadRevision(conversationId);
+            const {data,error,status}=await supabase.rpc("inbox_message_delta",{p_conversation:conversationId,p_limit:MESSAGE_PAGE_SIZE,p_known:cached?.versions??{}}).abortSignal(request.signal);
             if(cancelled)return;
-            if(error)throw error;
-            const newestPage=((data??[]) as Message[]).slice().reverse();
-            if(fetchedConversationRef.current!==conversationId)setOlderPages({conversationId,hasOlder:newestPage.length===MESSAGE_PAGE_SIZE});
+            let newestPage:Message[],versions:Record<string,string>,removedIds:string[];
+            if(error){
+              // Older deployments without this RPC still use the scoped RLS read.
+              if(status===401||status===403)throw new ThreadAccessError("La sesión o los permisos cambiaron.");
+              if(error.code!=="PGRST202"&&error.code!=="42883")throw error;
+              const fallback=await supabase.from("messages").select("*").eq("conversation_id",conversationId)
+                .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(MESSAGE_PAGE_SIZE).abortSignal(request.signal);
+              if(cancelled)return;
+              if(fallback.error)throw fallback.error;
+              newestPage=((fallback.data??[]) as Message[]).slice().reverse();versions={};removedIds=[];
+            }else{
+              const delta=resolveThreadDelta(conversationId,cached,data);
+              newestPage=delta.messages;versions=delta.versions;removedIds=delta.removedIds;
+            }
+            if(cancelled)return;
+            saveInboxThread(conversationId,stamp,revision,newestPage,versions);
+            if(fetchedConversationRef.current!==conversationId||cached)setOlderPages({conversationId,hasOlder:newestPage.length===MESSAGE_PAGE_SIZE});
             fetchedConversationRef.current=conversationId;
             setLoadedThread(conversationId);
-            onMessagesLoadedRef.current(newestPage,conversationId);
+            onMessagesLoadedRef.current(newestPage,conversationId,removedIds);
             return;
           }catch(error){
             if(cancelled)return;
+            if(error instanceof ThreadAccessError||(error as {code?:string})?.code==="42501"){
+              invalidateNavigationCache("messages",{conversationId,structural:true});
+              onMessagesLoadedRef.current([],conversationId,[],true);return;
+            }
             if(attempt===1){console.error("Failed to fetch messages:",error);setFailedThread(conversationId);}
             else await new Promise<void>(resolve=>setTimeout(resolve,3000+Math.random()*2000));
           }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",cancel);}
@@ -440,7 +467,7 @@ export function MessageThread({
           scrollTop: el.scrollTop,
         };
       }
-      onOlderMessagesLoaded?.(olderPage);
+      onOlderMessagesLoaded?.(olderPage,conversationId);
     } finally {
       setLoadingOlder(false);
     }

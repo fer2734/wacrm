@@ -1,6 +1,8 @@
 "use client";
 import {createRequestGate,type Lane} from "./request-gate";
 import {readTimeoutSignal} from "./read-timeout";
+import {ThreadWindowCache} from "@/lib/inbox/thread-window";
+import type {Message} from "@/types";
 import {resetSharedLists,setSharedScope,markSharedMutation,markSharedChange} from "./shared-list-cache";
 
 // Browser-session cache. Never persist customer payloads to disk or use
@@ -56,6 +58,7 @@ type Saved={url:string;body:ArrayBuffer;status:number;statusText:string;headers:
 type Pending={promise:Promise<Saved>;resource:string;url:string;invalidated?:boolean};
 const gate=createRequestGate();
 const entries=new Map<string,Saved>();
+const threadWindows=new ThreadWindowCache();
 const pending=new Map<string,Pending>();
 let scope="",live=false,epoch=0,inboxRealtime=false;
 const revisions=new Map<string,number>();
@@ -63,11 +66,34 @@ const tableVersions=new Map<string,number>();
 const MAX_ENTRIES=160,MAX_BYTES=16*1024*1024,MAX_ITEM=2*1024*1024,TTL=120_000,HISTORY_TTL=300_000;
 let byteCount=0;
 function remove(key:string){const old=entries.get(key);if(old){byteCount-=old.body.byteLength;entries.delete(key);}}
-export function clearNavigationCache(){epoch++;entries.clear();pending.clear();revisions.clear();tableVersions.clear();byteCount=0;resetSharedLists();}
+export function clearNavigationCache(){threadWindows.clear();epoch++;entries.clear();pending.clear();revisions.clear();tableVersions.clear();byteCount=0;resetSharedLists();}
 export function setNavigationScope(identity:string,connected:boolean){
  if(scope!==identity||live!==connected){clearNavigationCache();scope=identity;live=connected;}setSharedScope(identity,connected);
 }
 export function navigationLive(){return live;}
+export function inboxThreadStamp(){return inboxRealtime?navigationResourceStamp([]):null;}
+export function getInboxThread(id:string){return threadWindows.get(id,inboxThreadStamp());}
+export function inboxThreadRevision(id:string){return threadWindows.version(id);}
+export function saveInboxThread(id:string,stamp:string|null,revision:string,messages:Message[],versions:Record<string,string>){if(stamp===inboxThreadStamp())threadWindows.save(id,stamp,revision,messages,versions);}
+export function removeInboxThreadMessage(id:string,messageId:string){threadWindows.removeMessage(id,messageId);}
+// Rehydrate only exact, still-authorized private chat responses from the
+// existing browser memory cache. No new persistence or permission bypass.
+export function peekPrivateChatRead<T>(resource:"private_wa_messages"|"private_wa_notes"|"rpc_private_wa_crm_matches", accountId:string,userId:string,linked:string,chatId:string,inboxId:string):T|undefined{
+ if(!navigationResourceStamp([])||!scope.startsWith(accountId+":"+userId+":"))return;
+ for(const [key,item] of entries){
+  if(item.resource!==resource||item.expires<=Date.now())continue;
+  const p=new URL(item.url).searchParams;
+  if(resource==="rpc_private_wa_crm_matches"){
+   try{const [identity,method,,,body]=JSON.parse(key);const args=JSON.parse(body);if(identity!==scope||method!=="POST"||args.p_inbox!==inboxId||args.p_chat!==chatId)continue;}catch{continue;}
+  }else{
+   if(p.get("account_id")!=="eq."+accountId||p.get("user_id")!=="eq."+userId||p.get("linked_number")!=="eq."+linked||p.get("chat_id")!=="eq."+chatId)continue;
+   if(resource==="private_wa_messages"){
+    if(p.get("select")!=="message_id,body,kind,from_me,has_media,sent_at"||p.get("limit")!=="60"||p.has("message_id"))continue;
+   }else if(p.get("select")!=="id,body,audio_path,created_at"||p.has("id")||p.has("limit")||p.has("offset"))continue;
+  }
+  try{return JSON.parse(new TextDecoder().decode(item.body)) as T;}catch{return;}
+ }
+}
 // Only reuse chat windows while the authorization broadcasts AND the inbox's
 // actual per-message realtime subscription are live. No customer data on disk.
 export function setInboxMessageRealtime(ready:boolean){
@@ -86,6 +112,8 @@ function matchesTarget(url:string,target:ReadTarget){
 }
 export function invalidateNavigationCache(table:string,target:ReadTarget={}){
  if(table==="profiles"||table==="*"){clearNavigationCache();return;}
+ if(table==="conversations"&&target.structural)tableVersions.set("conversation_access",(tableVersions.get("conversation_access")??0)+1);
+ if(table==="messages"&&!(target.broadcast&&inboxRealtime&&!target.structural))threadWindows.invalidate(target.conversationId,!!target.structural);
  tableVersions.set(table,(tableVersions.get(table)??0)+1);
  const affected=(resource:string,url?:string)=>{
   if(!reads[resource]?.includes(table))return false;
@@ -93,7 +121,7 @@ export function invalidateNavigationCache(table:string,target:ReadTarget={}){
   // The authorized inbox subscription invalidates its exact conversation
   // instead; broad invalidation remains the safe fallback when disconnected.
   if(resource==="messages"&&table==="messages"&&target.broadcast&&inboxRealtime&&!target.structural)return false;
-  if(url&&((resource==="messages"&&table==="messages")||(resource==="private_wa_messages"&&table==="private_wa_messages")||(resource==="private_wa_shared_history"&&table==="private_wa_shared_history")))return matchesTarget(url,target);
+  if(url&&((resource==="messages"&&table==="messages")||(resource==="private_wa_messages"&&table==="private_wa_messages")||(resource==="private_wa_notes"&&table==="private_wa_notes")||(resource==="private_wa_shared_history"&&table==="private_wa_shared_history")))return matchesTarget(url,target);
   return true;
  };
  for(const resource of Object.keys(reads))if(affected(resource))revisions.set(resource,(revisions.get(resource)??0)+1);
@@ -184,7 +212,7 @@ async function fetchNavigation(input:RequestInfo|URL,init:RequestInit|undefined,
    // the same read still needed by another screen. No unlimited network wait.
    const rawResponse=await gate.run(lane,()=>fetch(input,{...init,cache:"no-store",signal:readTimeoutSignal(20000)}));
    const body=await rawResponse.arrayBuffer();
-   const value:Saved={url:url.href,body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+(resource==="contact_stage_history"||resource==="rpc_valle_call_history"||scopedGeneral||scopedPrivate?HISTORY_TTL:detailRead?15000:TTL),resource};
+   const value:Saved={url:url.href,body,status:rawResponse.status,statusText:rawResponse.statusText,headers:Array.from(rawResponse.headers.entries()),expires:Date.now()+(resource==="contact_stage_history"||resource==="rpc_valle_call_history"||scopedGeneral||scopedPrivate?HISTORY_TTL:resource==="private_wa_notes"?TTL:detailRead?15000:TTL),resource};
    if(!freshRead&&rawResponse.ok&&body.byteLength<=MAX_ITEM&&scope===identity&&live&&generation===epoch&&revision===(revisions.get(resource)??0))add(key,value);
    return value;
   })();

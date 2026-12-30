@@ -25,7 +25,7 @@ export function CRMCacheBridge(){
    invalidateNavigationCache(c.revoked||c.table==="profiles"?"*":c.table==="conversation_row"?"conversations":c.table==="agenda_row"?"advisor_tasks":c.table,
      {broadcast:true,chatId:c.chatId,linkedNumber:c.linkedNumber,structural:c.structural});
    if(c.table==="conversation_row"&&c.structural&&c.rowId){
-     invalidateNavigationCache("messages",{conversationId:c.rowId});
+     invalidateNavigationCache("messages",{conversationId:c.rowId,structural:true});
      invalidateNavigationCache("contact_stage_history");
      invalidateNavigationCache("private_wa_shared_history",{conversationId:c.rowId});
    }

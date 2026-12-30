@@ -1,5 +1,5 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {clearNavigationCache,navigationFetch,setNavigationScope,invalidateNavigationCache,setInboxMessageRealtime,navigationResourceStamp} from "./navigation-cache";
+import {clearNavigationCache,navigationFetch,setNavigationScope,invalidateNavigationCache,setInboxMessageRealtime,navigationResourceStamp,peekPrivateChatRead,getInboxThread,inboxThreadStamp,inboxThreadRevision,saveInboxThread} from "./navigation-cache";
 const url="https://example.test/rest/v1/private_wa_chats";
 const init={headers:{authorization:"Bearer test"}};
 beforeEach(()=>{vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://example.test");vi.stubGlobal("window",{location:{origin:"https://crm.example.test"}});vi.stubGlobal("document",{visibilityState:"visible"});setNavigationScope("a:u:agent",true);});
@@ -133,4 +133,28 @@ it("only caches existence of shared private history, not shared message contents
  await navigationFetch(presence,init);await navigationFetch(presence,init);
  await navigationFetch(bodies,init);await navigationFetch(bodies,init);
  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("hydrates private notes only from the exact authorized chat cache",async()=>{
+ const params=new URLSearchParams({select:"id,body,audio_path,created_at",account_id:"eq.a",user_id:"eq.u",linked_number:"eq.55",chat_id:"eq.c",order:"created_at.desc"});
+ const fetcher=vi.fn(async()=>new Response('[{"id":"n"}]'));vi.stubGlobal("fetch",fetcher);
+ await navigationFetch("https://example.test/rest/v1/private_wa_notes?"+params,init);
+ expect(peekPrivateChatRead("private_wa_notes","a","u","55","c","i")).toEqual([{id:"n"}]);
+ expect(peekPrivateChatRead("private_wa_notes","a","u","55","other","i")).toBeUndefined();
+ invalidateNavigationCache("private_wa_notes",{chatId:"c",linkedNumber:"55"});
+ expect(peekPrivateChatRead("private_wa_notes","a","u","55","c","i")).toBeUndefined();
+});
+it("reuses general thread windows only while both realtime and authorization are live",()=>{
+ setInboxMessageRealtime(true);
+ saveInboxThread("c",inboxThreadStamp(),inboxThreadRevision("c"),[],{});
+ expect(getInboxThread("c")?.messages).toEqual([]);
+ invalidateNavigationCache("messages",{conversationId:"other"});
+ expect(getInboxThread("c")?.dirty).toBe(false);
+ invalidateNavigationCache("messages",{conversationId:"c"});
+ expect(getInboxThread("c")?.dirty).toBe(true);
+ invalidateNavigationCache("messages",{conversationId:"c",structural:true});
+ expect(getInboxThread("c")).toBeUndefined();
+ saveInboxThread("c",inboxThreadStamp(),inboxThreadRevision("c"),[],{});
+ setInboxMessageRealtime(false);
+ expect(getInboxThread("c")).toBeUndefined();
 });

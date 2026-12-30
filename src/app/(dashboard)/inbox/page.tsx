@@ -1,5 +1,5 @@
 "use client";
-import {clearNavigationCache,invalidateNavigationCache,setInboxMessageRealtime} from "@/lib/supabase/navigation-cache";
+import {clearNavigationCache,invalidateNavigationCache,setInboxMessageRealtime,getInboxThread,removeInboxThreadMessage} from "@/lib/supabase/navigation-cache";
 
 import { Suspense, useState, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
@@ -267,6 +267,7 @@ function InboxPageInner() {
       invalidateNavigationCache("messages",{conversationId:newMsg?.conversation_id||event.old.conversation_id});
       if(event.eventType==="DELETE"){
         const id=event.old.id;
+        if(id&&event.old.conversation_id)removeInboxThreadMessage(event.old.conversation_id,id);
         if(id)setMessages(prev=>prev.filter(m=>m.id!==id));
         return;
       }
@@ -330,6 +331,7 @@ function InboxPageInner() {
     }) => {
       const conv = event.new;
       if (isAgent && conv.assigned_agent_id !== user?.id) {
+        if(conv.id)invalidateNavigationCache("messages",{conversationId:conv.id,structural:true});
         setConversations((prev) => prev.filter((c) => c.id !== conv.id));
         if (activeConversation?.id === conv.id) {
           setActiveConversation(null);
@@ -462,7 +464,7 @@ function InboxPageInner() {
       if(!c.structural&&isConnected)return;
       const id=c.rowId,version=(versions.get(id)??0)+1;versions.set(id,version);
       const remove=()=>{setConversations(prev=>prev.filter(row=>row.id!==id));if(activeConversation?.id===id){setActiveConversation(null);setActiveContact(null);setMessages([]);}};
-      if(c.revoked||c.op==="DELETE"){remove();return;}
+      if(c.revoked||c.op==="DELETE"){invalidateNavigationCache("messages",{conversationId:id,structural:true});remove();return;}
       void (async()=>{try{
         const {data,error}=await createClient().from("conversations").select(CONVERSATION_SELECT).eq("id",id).maybeSingle();
         if(disposed||versions.get(id)!==version)return;
@@ -516,7 +518,7 @@ function InboxPageInner() {
           activeIdRef.current=match.id;
           setActiveConversation(match);
           setActiveContact(match.contact ?? null);
-          setMessages([]);
+          setMessages(getInboxThread(match.id)?.messages??[]);
           // Mirror the optimistic unread reset that handleSelectConversation
           // does — the user just deep-linked into this conv, treat that the
           // same as a click. Leaves activeConversation.unread_count alone so
@@ -546,7 +548,7 @@ function InboxPageInner() {
       activeIdRef.current = conv.id;
       setActiveConversation(conv);
       setActiveContact(conv.contact ?? null);
-      setMessages([]);
+      setMessages(getInboxThread(conv.id)?.messages??[]);
       // Optimistically clear the unread badge for this conv. The
       // server-side reset is fired by the unread-reset effect inside
       // MessageThread (which reads activeConversation.unread_count, not
@@ -603,19 +605,22 @@ function InboxPageInner() {
 
 
   const handleMessagesLoaded = useCallback(
-    (loaded: Message[], conversationId: string) => {
-      if(activeIdRef.current===conversationId)setMessages((prev) => mergeFetchedPage(prev, loaded, conversationId));
+    (loaded: Message[], conversationId: string, removedIds: string[] = [], denied = false) => {
+      if(activeIdRef.current!==conversationId)return;
+      if(denied){setConversations(prev=>prev.filter(c=>c.id!==conversationId));clearThread();return;}
+      const removed=new Set(removedIds);
+      setMessages((prev) => mergeFetchedPage(prev.filter(m=>!removed.has(m.id)), loaded, conversationId));
     },
-    [],
+    [clearThread],
   );
 
-  const handleOlderMessagesLoaded = useCallback((older: Message[]) => {
-    setMessages((prev) => prependOlderMessages(prev, older));
+  const handleOlderMessagesLoaded = useCallback((older: Message[], conversationId:string) => {
+    if(activeIdRef.current===conversationId)setMessages((prev) => prependOlderMessages(prev, older));
   }, []);
 
   const handleNewMessage = useCallback((msg: Message) => {
     setMessages((prev) => {
-      if (prev.some((m) => m.id === msg.id)) return prev;
+      if (activeIdRef.current!==msg.conversation_id||prev.some((m) => m.id === msg.id)) return prev;
       return [...prev, msg];
     });
   }, []);
@@ -642,6 +647,7 @@ function InboxPageInner() {
   const handleAssignChange = useCallback(
     (conversationId: string, assignedAgentId: string | null) => {
       if(isAgent && assignedAgentId!==user?.id){
+        invalidateNavigationCache("messages",{conversationId,structural:true});
         setConversations(prev=>prev.filter(c=>c.id!==conversationId));
         if(activeConversation?.id===conversationId){
           clearThread();
