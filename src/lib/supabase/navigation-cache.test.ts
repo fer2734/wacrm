@@ -1,9 +1,9 @@
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
-import {clearNavigationCache,navigationFetch,setNavigationScope} from "./navigation-cache";
+import {clearNavigationCache,navigationFetch,setNavigationScope,invalidateNavigationCache,setInboxMessageRealtime,navigationResourceStamp} from "./navigation-cache";
 const url="https://example.test/rest/v1/private_wa_chats";
 const init={headers:{authorization:"Bearer test"}};
 beforeEach(()=>{vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL","https://example.test");vi.stubGlobal("window",{location:{origin:"https://crm.example.test"}});vi.stubGlobal("document",{visibilityState:"visible"});setNavigationScope("a:u:agent",true);});
-afterEach(()=>{setNavigationScope("",false);vi.unstubAllGlobals();vi.unstubAllEnvs();vi.restoreAllMocks();vi.useRealTimers();});
+afterEach(()=>{setInboxMessageRealtime(false);setNavigationScope("",false);vi.unstubAllGlobals();vi.unstubAllEnvs();vi.restoreAllMocks();vi.useRealTimers();});
 it("loads direct lists on browsers lacking static abort methods",async()=>{
  vi.useFakeTimers();
  vi.spyOn(AbortSignal,"timeout").mockImplementation(()=>{throw Error("unsupported")});vi.spyOn(AbortSignal,"any").mockImplementation(()=>{throw Error("unsupported")});
@@ -74,4 +74,63 @@ it("does not invalidate lists when reading expected-month history",async()=>{
  await navigationFetch(url,init);
  await navigationFetch("https://example.test/rest/v1/rpc/valle_sales_event",{...init,method:"POST",body:JSON.stringify({p_action:"history",p_key:"p:5491234567890:chat@c.us"})});
  await navigationFetch(url,init);expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+
+it("reuses authorized general chat windows, and invalidates only the changed conversation",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ setInboxMessageRealtime(true);
+ const a="https://example.test/rest/v1/messages?conversation_id=eq.a&limit=80";
+ const b="https://example.test/rest/v1/messages?conversation_id=eq.b&limit=80";
+ await navigationFetch(a,init);await navigationFetch(b,init);
+ await navigationFetch(a,init);expect(fetcher).toHaveBeenCalledTimes(2);
+ invalidateNavigationCache("messages",{broadcast:true}); // generic account notice
+ await navigationFetch(a,init);expect(fetcher).toHaveBeenCalledTimes(2);
+ invalidateNavigationCache("messages",{conversationId:"b"}); // actual authorized row event
+ await navigationFetch(a,init);await navigationFetch(b,init);expect(fetcher).toHaveBeenCalledTimes(3);
+ setInboxMessageRealtime(false);
+ await navigationFetch(a,init);await navigationFetch(a,init);expect(fetcher).toHaveBeenCalledTimes(5);
+});
+
+it("keeps private chat windows isolated by linked number and chat",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const a="https://example.test/rest/v1/private_wa_messages?chat_id=eq.a&linked_number=eq.1";
+ const b="https://example.test/rest/v1/private_wa_messages?chat_id=eq.a&linked_number=eq.2";
+ await navigationFetch(a,init);await navigationFetch(b,init);await navigationFetch(a,init);expect(fetcher).toHaveBeenCalledTimes(2);
+ invalidateNavigationCache("private_wa_messages",{chatId:"a",linkedNumber:"2"});
+ await navigationFetch(a,init);await navigationFetch(b,init);expect(fetcher).toHaveBeenCalledTimes(3);
+ setNavigationScope("a:other:agent",true);
+ await navigationFetch(a,init);expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("keeps assignment history after an unread conversation update, then refreshes on actual history changes",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const history="https://example.test/rest/v1/contact_stage_history?contact_id=eq.a&event_type=eq.assignment";
+ const stamp=navigationResourceStamp(["contact_stage_history"]);
+ await navigationFetch(history,init);invalidateNavigationCache("conversations");
+ expect(navigationResourceStamp(["contact_stage_history"])).toEqual(stamp);
+ await navigationFetch(history,init);expect(fetcher).toHaveBeenCalledTimes(1);
+ invalidateNavigationCache("contact_stage_history");
+ expect(navigationResourceStamp(["contact_stage_history"])).not.toEqual(stamp);
+ await navigationFetch(history,init);expect(fetcher).toHaveBeenCalledTimes(2);
+ setNavigationScope("a:u:agent",false);
+ expect(navigationResourceStamp(["contact_stage_history"])).toBeNull();
+});
+
+it("shares the team identity lookup but never caches unrelated profile reads",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const profiles="https://example.test/rest/v1/profiles?select=user_id%2Cfull_name%2Caccount_role&account_id=eq.a";
+ const unrelated="https://example.test/rest/v1/profiles?select=*&user_id=eq.u";
+ await navigationFetch(profiles,init);await navigationFetch(profiles,init);
+ await navigationFetch(unrelated,init);await navigationFetch(unrelated,init);expect(fetcher).toHaveBeenCalledTimes(3);
+ invalidateNavigationCache("profiles");await navigationFetch(profiles,init);expect(fetcher).toHaveBeenCalledTimes(4);
+});
+
+it("only caches existence of shared private history, not shared message contents",async()=>{
+ const fetcher=vi.fn(async()=>new Response("[]"));vi.stubGlobal("fetch",fetcher);
+ const presence="https://example.test/rest/v1/private_wa_shared_history?select=id&conversation_id=eq.a";
+ const bodies="https://example.test/rest/v1/private_wa_shared_history?select=body&conversation_id=eq.a";
+ await navigationFetch(presence,init);await navigationFetch(presence,init);
+ await navigationFetch(bodies,init);await navigationFetch(bodies,init);
+ expect(fetcher).toHaveBeenCalledTimes(3);
 });

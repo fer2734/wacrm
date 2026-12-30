@@ -22,7 +22,7 @@ import {useListAgenda,agendaPhone} from "@/lib/agenda/use-list-agenda";
 import {NoteContent,formatNote} from "@/components/inbox/note-content";
 import {useContactActivity} from "@/lib/inbox/contact-activity";
 import {cacheGeneration} from "@/lib/inbox/persistent-cache";
-import {navigationLive} from "@/lib/supabase/navigation-cache";
+import {navigationLive,invalidateNavigationCache} from "@/lib/supabase/navigation-cache";
 import {readSharedList,resetSharedLists} from "@/lib/supabase/shared-list-cache";
 import {readTimeoutSignal} from "@/lib/supabase/read-timeout";
 import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
@@ -191,7 +191,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  const {accountId,user,canManageMembers}=useAuth();const db=useMemo(()=>createClient(),[]);
  const [newChatOpen,setNewChatOpen]=useState(false),[newPhone,setNewPhone]=useState(""),[newText,setNewText]=useState(""),[newSending,setNewSending]=useState(false);
  const [chatLoadError,setChatLoadError]=useState(false),[messageLoadError,setMessageLoadError]=useState(false);
- const chatLoadingRef=useRef(false),messageLoadingRef=useRef(false);
+ const chatLoadingRef=useRef(false),messageLoadingRef=useRef<{key:string;controller:AbortController}|null>(null);
  const [status,setStatus]=useState<Status>({}),[linked,setLinked]=useState(inbox.linked_number||""),[chats,setChats]=useState<Chat[]>([]),[selected,setSelected]=useState(""),[messages,setMessages]=useState<Msg[]>([]);
  const [search,setSearch]=useState(""),[archived,setArchived]=useState(false),[linkOpen,setLinkOpen]=useState(false),[phone,setPhone]=useState(inbox.linked_number||""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[text,setText]=useState(""),[noteMode,setNoteMode]=useState(false),[note,setNote]=useState(""),[summaryOpen,setSummaryOpen]=useState(false),[notesOpen,setNotesOpen]=useState(false),[editing,setEditing]=useState(false),[alias,setAlias]=useState(""),[limit,setLimit]=useState(60),[now,setNow]=useState(Date.now()),[recording,setRecording]=useState(false),[recorded,setRecorded]=useState<Blob|null>(null),[recordUrl,setRecordUrl]=useState("");
  const [agendaContact,setAgendaContact]=useState<{id:string|null;name:string;phone:string|null}|null>(null);
@@ -259,20 +259,24 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  else {if(crmMatches[menuChat.chat_id])throw Error("CRM no disponible");const {error}=reason?await db.rpc("valle_private_stage_note",{p_account:accountId,p_linked:linked,p_chat:menuChat.chat_id,p_stage:value,p_note:reason}):await db.from("private_wa_chats").update({stage:value,stage_confirmed:value!=="Sin estado",stage_reviewed_at:new Date().toISOString()}).match({...scope,chat_id:menuChat.chat_id});if(error)throw error;}
  await Promise.all([loadChats(),loadCrmMatches(),loadCrmDetail()]);setMenuChat(null);stageSaved(chosenStage,"Estado guardado");
  }catch(e){toast.error(stageError(e));}finally{setCrmSaving(false);}}
- const loadMessages=useCallback(async()=>{if(!selected||!linked||!accountId||!user?.id||messageLoadingRef.current)return;messageLoadingRef.current=true;const generation=cacheGeneration();
+ const loadMessages=useCallback(async()=>{if(!selected||!linked||!accountId||!user?.id)return;
+ const key=JSON.stringify([accountId,user.id,linked,selected,limit]);
+ if(messageLoadingRef.current?.key===key)return;
+ messageLoadingRef.current?.controller.abort();
+ const request={key,controller:new AbortController()};messageLoadingRef.current=request;const generation=cacheGeneration();
  try{
   // Read the recent authorized message window once, rather than hashing it
   // then issuing a second request for changed rows on each five-second poll.
-  const {data,error}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:selected}).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(limit);
+  const {data,error}=await db.from("private_wa_messages").select("message_id,body,kind,from_me,has_media,sent_at").match({...scope,chat_id:selected}).not("kind","in",PRIVATE_INTERNAL_KINDS_FILTER).order("sent_at",{ascending:false}).order("message_id",{ascending:false}).limit(limit).abortSignal(request.controller.signal);
   if(error)throw error;
   const next=((data??[]) as Msg[]).reverse();
-  if(currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
- }catch{if(currentChatRef.current===selected)setMessageLoadError(true);}finally{messageLoadingRef.current=false;}},[db,selected,linked,accountId,user?.id,scope,limit]);
+  if(!request.controller.signal.aborted&&currentChatRef.current===selected&&linkedRef.current===linked&&generation===cacheGeneration()){setMessages(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setMessageLoadError(false);}
+ }catch{if(!request.controller.signal.aborted&&currentChatRef.current===selected)setMessageLoadError(true);}finally{if(messageLoadingRef.current===request)messageLoadingRef.current=null;}},[db,selected,linked,accountId,user?.id,scope,limit]);
  useEffect(()=>{void refreshStatus();const check=()=>{if(document.visibilityState==="visible")void refreshStatus();};const timer=setInterval(check,(!connected&&(!linked||linkOpen||needsLink||recovering))?2500:15000);document.addEventListener("visibilitychange",check);return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",check);};},[refreshStatus,connected,linked,linkOpen,needsLink,recovering]);
  useEffect(()=>{void loadChats();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"){setNow(Date.now());if(!navigationLive()||++tick%8===0)void loadChats();}},15000);return()=>clearInterval(id);},[loadChats]);
  const loadNotes=useCallback(async()=>{if(!selected||!accountId||!user?.id||!linked)return;const {data,error}=await db.from("private_wa_notes").select("id,body,audio_path,created_at").match({...scope,chat_id:selected}).order("created_at",{ascending:false});if(!error&&currentChatRef.current===selected){const next=(data||[]) as PrivateNote[];setPrivateNotes(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);}},[db,selected,accountId,user?.id,linked,scope]);
  useEffect(()=>{setPrivateNotes([]);void loadNotes();const id=setInterval(()=>{if(document.visibilityState==="visible")void loadNotes();},120000);return()=>clearInterval(id);},[loadNotes]);
- useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%4===0))void fetchMessages();},15000);return()=>{live=false;clearInterval(id);};},[loadMessages]);
+ useEffect(()=>{let live=true;const fetchMessages=async()=>{if(!live)return;await loadMessages();};void fetchMessages();let tick=0;const id=setInterval(()=>{if(document.visibilityState==="visible"&&(!navigationLive()||++tick%4===0))void fetchMessages();},15000);return()=>{live=false;messageLoadingRef.current?.controller.abort();messageLoadingRef.current=null;clearInterval(id);};},[loadMessages]);
  useEffect(()=>{
  let disposed=false;const versions=new Map<string,number>();let chatRefresh:ReturnType<typeof setTimeout>|undefined,messageRefresh:ReturnType<typeof setTimeout>|undefined,crmRefresh:ReturnType<typeof setTimeout>|undefined;
  const queueChats=()=>{if(disposed||chatRefresh)return;chatRefresh=setTimeout(()=>{chatRefresh=undefined;if(chatLoadingRef.current){queueChats();return;}void loadChats();},500);};
@@ -371,7 +375,7 @@ function PrivateInbox({inbox,onLinked,handoffPhone,onHandoffHandled,accountSelec
  if(blob===recorded&&(recordTarget.current?.internal||recordTarget.current?.chat!==active.chat_id)){toast.error("El audio pertenece a otra conversación o a una nota interna");return;}
  if(!connected)return;setBusy(true);try{
  const media=blob?await new Promise<{mime:string;data:string;name:string;voice:boolean}>((resolve,reject)=>{const reader=new FileReader();reader.onerror=reject;reader.onload=()=>resolve({mime:blob.type.split(";")[0],data:String(reader.result).split(",")[1],name,voice:blob===recorded});reader.readAsDataURL(blob);}):undefined;
- await call("send",{linkedNumber:linked,chatId:active.chat_id,text:text.trim(),media});setText("");setRecorded(null);follow.current=true;void loadMessages();void loadChats();
+ await call("send",{linkedNumber:linked,chatId:active.chat_id,text:text.trim(),media});setText("");setRecorded(null);follow.current=true;invalidateNavigationCache("private_wa_messages",{chatId:active.chat_id,linkedNumber:linked});void loadMessages();void loadChats();
  }catch(e){toast.error(e instanceof Error?e.message:"No se pudo enviar");}finally{setBusy(false);}}
  async function startRecord(){if(!active)return;const target={chat:active.chat_id,internal:noteMode};recordTarget.current=target;try{const s=await navigator.mediaDevices.getUserMedia({audio:true});stream.current=s;const r=new MediaRecorder(s);rec.current=r;const parts:Blob[]=[];r.ondataavailable=e=>{if(e.data.size)parts.push(e.data);};r.onstop=()=>{if(currentChatRef.current===target.chat&&recordTarget.current===target)setRecorded(new Blob(parts,{type:r.mimeType}));s.getTracks().forEach(t=>t.stop());setRecording(false);};r.start();setRecording(true);}catch{toast.error("No se pudo acceder al micrófono");}}
  const [stageFilter,setStageFilter]=useState("");

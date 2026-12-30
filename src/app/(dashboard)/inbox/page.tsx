@@ -1,5 +1,5 @@
 "use client";
-import {clearNavigationCache,invalidateNavigationCache} from "@/lib/supabase/navigation-cache";
+import {clearNavigationCache,invalidateNavigationCache,setInboxMessageRealtime} from "@/lib/supabase/navigation-cache";
 
 import { Suspense, useState, useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
@@ -264,6 +264,12 @@ function InboxPageInner() {
   const handleMessageEvent = useCallback(
     (event: { eventType: string; new: Message; old: Partial<Message> }) => {
       const newMsg = event.new;
+      invalidateNavigationCache("messages",{conversationId:newMsg?.conversation_id||event.old.conversation_id});
+      if(event.eventType==="DELETE"){
+        const id=event.old.id;
+        if(id)setMessages(prev=>prev.filter(m=>m.id!==id));
+        return;
+      }
 
       if (event.eventType === "INSERT") {
         // Add to messages if it belongs to active conversation
@@ -396,6 +402,7 @@ function InboxPageInner() {
     onConversationEvent: handleConversationEvent,
     enabled: true,
   });
+  useEffect(()=>{setInboxMessageRealtime(isConnected);return()=>setInboxMessageRealtime(false);},[isConnected]);
 
   /**
    * Bump `resyncToken` whenever the realtime channel transitions from
@@ -506,6 +513,7 @@ function InboxPageInner() {
         if (activeConversation?.id === deepLinkConvId) return;
         const match = loaded.find((c) => c.id === deepLinkConvId);
         if (match) {
+          activeIdRef.current=match.id;
           setActiveConversation(match);
           setActiveContact(match.contact ?? null);
           setMessages([]);
@@ -596,7 +604,7 @@ function InboxPageInner() {
 
   const handleMessagesLoaded = useCallback(
     (loaded: Message[], conversationId: string) => {
-      setMessages((prev) => mergeFetchedPage(prev, loaded, conversationId));
+      if(activeIdRef.current===conversationId)setMessages((prev) => mergeFetchedPage(prev, loaded, conversationId));
     },
     [],
   );

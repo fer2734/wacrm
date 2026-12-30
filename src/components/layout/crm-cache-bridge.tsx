@@ -22,7 +22,14 @@ export function CRMCacheBridge(){
    const c=raw as CRMChange;if(typeof c.table!=="string")return;
    markSharedChange(c);
    if(c.table==="profiles")void refreshProfile();
-   invalidateNavigationCache(c.revoked||c.table==="profiles"?"*":c.table==="conversation_row"?"conversations":c.table==="agenda_row"?"advisor_tasks":c.table);
+   invalidateNavigationCache(c.revoked||c.table==="profiles"?"*":c.table==="conversation_row"?"conversations":c.table==="agenda_row"?"advisor_tasks":c.table,
+     {broadcast:true,chatId:c.chatId,linkedNumber:c.linkedNumber,structural:c.structural});
+   if(c.table==="conversation_row"&&c.structural&&c.rowId){
+     invalidateNavigationCache("messages",{conversationId:c.rowId});
+     invalidateNavigationCache("contact_stage_history");
+     invalidateNavigationCache("private_wa_shared_history",{conversationId:c.rowId});
+   }
+   if(c.table==="private_wa_chats"&&c.op==="DELETE")invalidateNavigationCache("private_wa_messages",{chatId:c.chatId,linkedNumber:c.linkedNumber});
    queue(c);
   };
   const status=(i:number,state:string)=>{

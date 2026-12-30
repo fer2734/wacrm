@@ -9,33 +9,32 @@ import {ASSIGNMENT_PAGE_SIZE, manualAssigneeLabel} from "@/lib/inbox/assignment-
 import type {Profile} from "@/types";
 
 type AssignmentRow = {id:string; previous_stage:string|null; new_stage:string; changed_at:string; actor_name:string|null};
-type Props = {contactId:string; assignedAgentId?:string|null; assignedAt?:string|null; mobile?:boolean};
+type Props = {contactId:string; assignedAgentId?:string|null; assignedAt?:string|null; assignedLabel?:string; mobile?:boolean};
 const dateFormat = new Intl.DateTimeFormat("es-AR",{timeZone:"America/Argentina/Salta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 
-export function AssignmentHistory({contactId,assignedAgentId,assignedAt,mobile=false}:Props){
+export function AssignmentHistory({contactId,assignedAgentId,assignedAt,assignedLabel,mobile=false}:Props){
   const {accountId,user,accountRole}=useAuth();
   const [offset,setOffset]=useState(0);
   const [expanded,setExpanded]=useState(false);
   const load=useCallback(async(signal:AbortSignal)=>{
     const db=createClient();
-    const [history,assignee] = await Promise.all([
+    const [history,assignees] = await Promise.all([
       db.from("contact_stage_history").select("id,previous_stage,new_stage,changed_at,actor_name")
         .eq("account_id",accountId!).eq("contact_id",contactId).eq("event_type","assignment")
         .order("changed_at",{ascending:false}).order("id",{ascending:false})
         .range(offset,offset+ASSIGNMENT_PAGE_SIZE).abortSignal(signal),
-      assignedAgentId ? db.from("profiles").select("full_name,account_role").eq("account_id",accountId!)
-        .eq("user_id",assignedAgentId).abortSignal(signal).maybeSingle() : Promise.resolve({data:null,error:null}),
+      db.from("profiles").select("user_id,full_name,account_role").eq("account_id",accountId!).abortSignal(signal),
     ]);
     if(history.error) throw history.error;
-    const profile=assignee.data as Pick<Profile,"full_name"|"account_role">|null;
+    const profile=(assignees.data as Pick<Profile,"user_id"|"full_name"|"account_role">[]|null)?.find(p=>p.user_id===assignedAgentId);
     return {rows:(history.data??[]) as AssignmentRow[],current:assignedAgentId?manualAssigneeLabel(profile):"Sin asignar"};
   },[accountId,contactId,assignedAgentId,offset]);
   const r=useSharedResource({
-    key:accountId&&user?.id&&accountRole?JSON.stringify(["assignment-history",accountId,user.id,accountRole,contactId,assignedAgentId??null,offset]):"",
-    load,events:["wacrm:assignment-changed","wacrm:sales-stage-changed"],tables:["contact_stage_history","conversations","profiles"],interval:120000
+    key:accountId&&user?.id&&accountRole&&(!mobile||expanded)?JSON.stringify(["assignment-history",accountId,user.id,accountRole,contactId,assignedAgentId??null,assignedAt??null,offset]):"",
+    load,events:["wacrm:assignment-changed"],tables:["contact_stage_history","profiles"],interval:120000,retain:true
   });
   const rows=r.data?.rows.slice(0,ASSIGNMENT_PAGE_SIZE)??[];
-  const current=r.data?.current??(assignedAgentId?"Asesor asignado":"Sin asignar");
+  const current=r.data?.current??(assignedAgentId?assignedLabel||"Asesor asignado":"Sin asignar");
   const content=<>
     {assignedAt&&assignedAgentId&&<p className="mb-1 text-[11px] tabular-nums text-muted-foreground">Desde {dateFormat.format(new Date(assignedAt))}</p>}
     {!r.data?<p className="text-xs text-muted-foreground">{r.loading?"Cargando historial…":"No se pudo cargar el historial."}</p>:

@@ -14,6 +14,7 @@ import {ChatAgenda as TaskEditor} from "@/components/agenda/chat-agenda";
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { invalidateNavigationCache } from "@/lib/supabase/navigation-cache";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
@@ -94,7 +95,7 @@ import {
   newTempMessageId,
 } from "@/lib/inbox/optimistic-messages";
 
-const MESSAGE_PAGE_SIZE = 200;
+const MESSAGE_PAGE_SIZE = 80;
 // This CRM tracks sales while advisors answer via their own WhatsApp numbers.
 const USE_PERSONAL_WHATSAPP_ONLY = false;
 
@@ -205,6 +206,7 @@ export function MessageThread({
   const followLatestRef = useRef(true);
   const scrollConversationRef = useRef<string | undefined>(undefined);
   const fetchedConversationRef = useRef<string | undefined>(undefined);
+  const lastMessageResync = useRef({resyncToken,retryThread});
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const [olderPages, setOlderPages] = useState<{
     conversationId: string;
@@ -358,6 +360,10 @@ export function MessageThread({
   useEffect(() => {
     if (!conversationId||!accountId||!user?.id||!accountRole) return;
 
+    if(lastMessageResync.current.resyncToken!==resyncToken||lastMessageResync.current.retryThread!==retryThread){
+      invalidateNavigationCache("messages",{conversationId});
+      lastMessageResync.current={resyncToken,retryThread};
+    }
     const supabase = createClient();
     let cancelled = false;
     const controller = new AbortController();
@@ -1159,7 +1165,7 @@ export function MessageThread({
       <TaskEditor open={agendaOpen} onOpenChange={setAgendaOpen}
         contact={{ id: contact.id, name: displayName, phone: phoneNumber }} />
       <div className="crm-conversation-toolbar flex min-h-0 min-w-0 flex-col overflow-hidden">
-        <AssignmentHistory key={conversation.id} contactId={contact.id} assignedAgentId={assignedAgentId} assignedAt={conversation.assigned_at} mobile />
+        <AssignmentHistory key={conversation.id} contactId={contact.id} assignedAgentId={assignedAgentId} assignedAt={conversation.assigned_at} assignedLabel={assignLabel} mobile />
         <ConversationStage contactId={contact.id} key={conversation.id} conversationId={conversation.id} reviewEnabled={!!conversation.assigned_agent_id && (canManageMembers || conversation.assigned_agent_id===user?.id)} />
         <ConversationNotes key={contact.id} contactId={contact.id} onNotesChange={setThreadNotes}
           infoToggle={<button type="button" aria-expanded={summaryExpanded} onClick={()=>setSummaryExpanded(v=>!v)} className="crm-compact-action inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2 text-xs font-semibold text-foreground hover:bg-muted aria-expanded:border-primary/30 aria-expanded:bg-primary/10 aria-expanded:text-primary"><ClipboardList className="size-3.5 shrink-0"/>Resumen Bot <ChevronDown className={cn("size-3 transition-transform",summaryExpanded&&"rotate-180")}/></button>}

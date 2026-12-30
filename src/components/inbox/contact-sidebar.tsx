@@ -132,7 +132,7 @@ const historyTime=new Intl.DateTimeFormat('es-AR',{timeZone:'America/Argentina/S
 function StageHistory({contactId}:{contactId:string}){
  const {accountId,user,accountRole}=useAuth();
  const load=useCallback(async(signal:AbortSignal)=>{const {data,error}=await createClient().from('contact_stage_history').select('id,previous_stage,new_stage,changed_at,event_type,actor_name').eq('account_id',accountId!).eq('contact_id',contactId).eq('event_type','stage').order('changed_at',{ascending:false}).order('id',{ascending:false}).limit(50).abortSignal(signal);if(error)throw error;return (data??[]) as StageHistoryRow[]},[accountId,contactId]);
- const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['history',accountId,user.id,accountRole,contactId]):'',load,events:['wacrm:sales-stage-changed'],tables:['contact_stage_history'],interval:120000});
+ const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['history',accountId,user.id,accountRole,contactId]):'',load,events:['wacrm:sales-stage-changed'],tables:['contact_stage_history'],interval:120000,retain:true});
  const rows=r.data??null,failed=!r.loading&&!rows;
  return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Historial de estados">
  <h4 className="mb-1 text-xs font-semibold">Historial de estados</h4>
@@ -155,7 +155,7 @@ function CallHistory({contactId}:{contactId:string}){
   if(error)throw error;
   return (data??{total:0,rows:[]}) as CallHistoryPage;
  },[accountId,contactId,offset]);
- const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['call-history',accountId,user.id,accountRole,contactId,offset]):'',load,events:['wacrm:call-attempt-registered'],tables:['deals'],interval:120000});
+ const r=useSharedResource({key:accountId&&user?.id&&accountRole?JSON.stringify(['call-history',accountId,user.id,accountRole,contactId,offset]):'',load,events:['wacrm:call-attempt-registered'],tables:['deals'],interval:120000,retain:true});
  const result=r.data,rows=result?.rows??[],total=result?.total??0;
  return <section className="mt-1.5 shrink-0 border-t border-border pt-1.5" aria-label="Registro de llamadas">
   <h4 className="mb-1 text-xs font-semibold">Registro de llamadas{result?(' ('+total+')'):''}</h4>
